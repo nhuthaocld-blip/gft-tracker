@@ -828,7 +828,6 @@ function radarSvg(series){
   return h + `</svg>`;
 }
 function disciplineSection(trades){
-  const tol = Math.max(0, +S().DISCIPLINE_TOL || 0);
   const series = PHASE_SERIES.map(([ph, name, color]) => ({ ph, name, color, d: disciplineStats(trades.filter(r => r.phase === ph)) }))
                              .filter(sr => sr.d.n);
   if (!series.length) return '';
@@ -838,12 +837,7 @@ function disciplineSection(trades){
     <div class="kpis">${kpi('Điểm kỷ luật chung', all.total === null ? '—' : all.total + '/100', `trung bình 5 tiêu chí · ${all.n} lệnh`, cls(all.total))}
       ${kpi('Số lỗi kỷ luật', all.bad.length, 'xem danh sách bên dưới', all.bad.length ? 'neg' : 'pos')}</div>
     ${series.length > 1 ? `<div class="rlegend" style="margin-top:12px">${series.map(sr => `<span><i style="background:${sr.color}"></i>${sr.name}</span>`).join('')}</div>` : ''}
-    ${radarSvg(series)}
-    <table class="st-tbl"><tr><th style="text-align:left">Tiêu chí</th>${series.map(sr => `<th>${sr.name}</th>`).join('')}</tr>
-    ${DISC_AXES.map(([k, name]) => `<tr><td style="text-align:left">${name}</td>${series.map(sr => { const v = sr.d.score[k], mm = sr.d.m[k];
-        return `<td class="${cls(v)}">${v === null ? '—' : v}<span class="muted" style="font-size:12px">${mm.n ? ` ${mm.ok}/${mm.n}` : ''}</span></td>`; }).join('')}</tr>`).join('')}
-    </table>
-    <div class="note">Điểm = % lần làm đúng (100 = tuyệt đối). SL/TP lệch trong ±${money(tol)} vẫn tính là đúng. SL so với mức SL của vòng (Vòng 1-2 ${money(S().SL)}, Funded ${money(S().FUNDED_SL)}); TP so với TP kế hoạch app gợi ý ngay trước lệnh đó. Dùng số chưa trừ phí. Lệnh ghi lúc bấm Cháy không tính.</div>`;
+    ${radarSvg(series)}`;
   const NAMES = Object.fromEntries(DISC_AXES);
   const bad = all.bad.slice().sort((x, y) => y.r.tradingDay.localeCompare(x.r.tradingDay) || y.r.createdAt - x.r.createdAt).slice(0, 20);
   if (bad.length) h += `<h3 style="margin-top:14px">Lỗi gần nhất${all.bad.length > 20 ? ` (20/${all.bad.length})` : ''}</h3><div class="list">${bad.map(b => `<div class="li"><span>${fmtDay(b.r.tradingDay)} · ${esc((accById(b.r.accountId) || {}).label || '')} · <b>${NAMES[b.k]}</b>: ${esc(b.txt)}</span></div>`).join('')}</div>`;
