@@ -23,9 +23,10 @@ const CONFIG = {
                         //   (Vòng 1: 400 - 2x50 = $300; Vòng 2: 300 - 2x50 = $200; thua thì TP tự nâng lên)
   GOAT_GUARD: 2,        // Ngưỡng Goat Guard, % vốn ban đầu (5k -> $100)
   // --- Chiến lược vòng Funded (theo thầy) ---
-  FUNDED_SL: 80,        // SL mỗi lệnh ở Funded, $ (thầy: 75-80, khoảng 1.5% vì quỹ chỉ cho tối đa 2%)
-  FUNDED_TARGET: 190,   // Lãi mỗi kỳ rút, $ (thầy: tầm 190-199 thì rút)
-  FUNDED_NEXT_TP: 30,   // TP các ngày sau ở Funded, $ (ngày đầu = 190 - 3x30 = $100; thua thì cộng dồn vào TP này)
+  FUNDED_SL: 75,        // SL mỗi lệnh ở Funded, $
+  FUNDED_FIRST_TP: 100, // TP ngày đầu mỗi kỳ Funded (sau mỗi lần payout bắt đầu lại), $
+  FUNDED_NEXT_TP: 35,   // TP các ngày sau, $. Đánh tới khi muốn rút thì rút, không có mục tiêu cố định.
+                        //   Thua thì hôm sau TP = TP hôm qua + số đã lỗ (vd lỗ 75 ở ngày TP 35 -> hôm sau TP 110)
   FUNDED_LOT: "0.05–0.06", // Lot gợi ý ở Funded (chỉ để hiển thị)
   // --- Phí giao dịch (commission), app tự trừ mỗi khi ghi kết quả ---
   COMMISSION_PER_LOT: 5, // Phí cho mỗi 1 lot, $ (0.06 lot ≈ $0.30)
@@ -311,6 +312,7 @@ const PHASES = { P1:'Vòng 1', P2:'Vòng 2', F:'Funded' };
 const WD = ['CN','T2','T3','T4','T5','T6','T7'];
 
 let storageOk = true;
+const USER_SETTINGS = ['TEACHER_SHARE'];   // các cài đặt sửa được trong app
 let data = load();
 const ui = { filter:'active', rec:null, form:null, ord:null, pay:null, view:'main', stAcc:'all', stPhase:'all', payMonth:'' };
 // Giao diện sáng/tối: auto (theo máy) -> light -> dark, nhớ trên máy này
@@ -342,7 +344,10 @@ function load(){
 function normalize(d){
   d = (d && typeof d === 'object') ? d : {};
   const saved = d.settings || {};
-  const settings = { ...CONFIG, ...saved };
+  // Luật/chiến lược luôn lấy từ CONFIG ở đầu file (sửa ở đó là có hiệu lực ngay).
+  // Chỉ giữ lại các số bạn chỉnh trong app.
+  const settings = { ...CONFIG };
+  for (const k of USER_SETTINGS) if (saved[k] !== undefined) settings[k] = saved[k];
   delete settings.ACCOUNT_PRICES; delete settings.COMBO_PRICES;   // bản cũ: giá tự điền, nay nhập tay
   delete settings.CLOUD_URL; delete settings.CLOUD_KEY;           // cấu hình máy chủ luôn lấy từ CONFIG
   return {
@@ -474,7 +479,7 @@ function compute(acc, today){
   const pays = acc.phase === 'F' ? data.payouts.filter(p => p.accountId === acc.id) : [];
   const balance = r2(size + res.reduce((t, r) => t + +r.pnl, 0) - pays.reduce((t, p) => t + +p.amount, 0));
   const profit = r2(balance - size);
-  const target = acc.phase === 'P1' ? r2(size * s.P1_TARGET / 100) : acc.phase === 'P2' ? r2(size * s.P2_TARGET / 100) : r2(+s.FUNDED_TARGET || 0);
+  const target = acc.phase === 'P1' ? r2(size * s.P1_TARGET / 100) : acc.phase === 'P2' ? r2(size * s.P2_TARGET / 100) : 0;
   const remain = Math.max(0, r2(target - profit));
   const lastPay = pays.map(p => p.requestDate).sort().pop() || '';
   const dayPnl = {};
@@ -493,11 +498,15 @@ function compute(acc, today){
   // Kế hoạch TP hôm nay: các ngày còn lại mỗi ngày PLAN_NEXT_TP, hôm nay gánh phần còn thiếu
   const daysLeft = Math.max(1, minDays - winDays);
   const planNext = Math.max(acc.phase === 'F' ? +s.FUNDED_NEXT_TP || 0 : +s.PLAN_NEXT_TP || 0, r2(size * s.DAY_WIN / 100));
-  // Funded: đủ lãi kỳ này và đủ ngày lãi thì dừng, đi rút tiền
-  const payReady = acc.phase === 'F' && remain <= 0 && winDays >= minDays;
-  const planTP = ready || payReady ? 0 : r2(Math.max(planNext, remain - (daysLeft - 1) * planNext));
+  // Funded: lãi kỳ này (từ sau payout gần nhất). Lộ trình 100 -> 35 -> 35 ...; TP = mốc lộ trình - lãi kỳ này,
+  // nên thua bao nhiêu thì hôm sau TP cộng thêm bấy nhiêu. Đánh tới khi muốn rút.
+  const cycleProfit = r2(Object.values(dayPnl).reduce((t, v) => t + v, 0));
+  const payReady = acc.phase === 'F' && winDays >= minDays && cycleProfit > 0;   // đủ ngày lãi, rút lúc nào tuỳ bạn
+  const fundedPath = r2((+s.FUNDED_FIRST_TP || 0) + winDays * (+s.FUNDED_NEXT_TP || 0));
+  const planTP = ready ? 0 : acc.phase === 'F' ? r2(Math.max(planNext, fundedPath - cycleProfit))
+                                             : r2(Math.max(planNext, remain - (daysLeft - 1) * planNext));
   const fundedDays = acc.phase === 'F' && acc.fundedDate ? daysBetween(acc.fundedDate, localDate(now())) : null;
-  return { balance, profit, target, remain, winDays, minDays, floor, buffer, slLeft, ready, payReady, sl, fundedDays, daysLeft, planNext, planTP,
+  return { cycleProfit, balance, profit, target, remain, winDays, minDays, floor, buffer, slLeft, ready, payReady, sl, fundedDays, daysLeft, planNext, planTP,
            tradedToday: todayTrades.length > 0, todayPnl: r2(todayTrades.reduce((t, r) => t + +r.pnl, 0)),
            ...dayLimit(acc, todayTrades, size) };
 }
@@ -613,9 +622,7 @@ function card(a, c, closed){
     h += `<div class="row"><span>${c.remain > 0 ? `Còn thiếu <b>${money(c.remain)}</b> / ${money(c.target)}` : `<b class="pos">Đã đạt mục tiêu ${money(c.target)}</b>`}</span>
           <span>Ngày lãi ${dots(c.winDays, c.minDays)} <b>${c.winDays}/${c.minDays}</b></span></div>`;
   } else {
-    const pct = c.target > 0 ? Math.max(0, Math.min(1, c.profit / c.target)) * 100 : 0;
-    h += `<div class="bar"><i style="width:${pct}%"></i></div>`;
-    h += `<div class="row"><span>${c.remain > 0 ? `Lãi kỳ rút còn thiếu <b>${money(c.remain)}</b> / ${money(c.target)}` : `<b class="pos">Đủ lãi kỳ rút ${money(c.target)}</b>`}</span>
+    h += `<div class="row"><span>Lãi kỳ này <b class="${c.cycleProfit > 0 ? 'pos' : c.cycleProfit < 0 ? 'neg' : ''}">${signed(c.cycleProfit)}</b></span>
           <span>Ngày lãi ${dots(c.winDays, c.minDays)} <b>${c.winDays}/${c.minDays}</b></span></div>
           <div class="row sub"><span>Funded${c.fundedDays != null ? ` <b>${c.fundedDays}</b> ngày` : ''}</span><span>Lot gợi ý <b>${esc(s.FUNDED_LOT || '')}</b></span></div>`;
   }
@@ -624,15 +631,16 @@ function card(a, c, closed){
   if (!dead){
     if (c.slLeft <= 1) h += `<div class="alert red">⚠ Sát sàn: chỉ còn chịu ${c.slLeft} lệnh SL (sàn ${money(c.floor)})</div>`;
     if (c.ready) h += `<div class="alert green">✓ Đủ điều kiện lên vòng — bấm Quản lý để Pass</div>`;
-    if (c.payReady) h += `<div class="alert green">✓ Đủ ${money(c.target)} và ${c.minDays} ngày lãi — dừng đánh, vào trang 💸 Payout để rút</div>`;
+    if (c.payReady) h += `<div class="alert green">✓ Đủ ${c.minDays} ngày lãi — muốn rút thì vào 💸 Payout, chưa rút thì đánh tiếp</div>`;
     if (a.phase === 'F' && c.sl > a.size * s.GOAT_GUARD / 100)
       h += `<span class="pill red">Goat Guard: SL ${money(c.sl)} > ngưỡng ${money(a.size * s.GOAT_GUARD / 100)}</span> `;
     // Kế hoạch TP: đã đánh hôm nay thì hiện luôn TP cho ngày mai (thua thì TP tự nâng lên)
     if (c.planTP && !a.openOrder){
       const when = c.doneToday ? 'ngày mai' : closed ? 'ngày tới' : c.tradedToday ? 'lệnh tiếp hôm nay' : 'hôm nay';
-      const steps = [c.planTP, ...Array(c.daysLeft - 1).fill(c.planNext)].map(money).join(' → ');
+      const steps = a.phase === 'F' ? `${money(c.planTP)} → ${money(c.planNext)} mỗi ngày tới khi rút`
+                                    : [c.planTP, ...Array(c.daysLeft - 1).fill(c.planNext)].map(money).join(' → ');
       h += `<div class="plan">🎯 TP ${when}: <b class="pos">${money(c.planTP)}</b> · SL <b class="neg">${money(c.sl)}</b>${a.phase === 'F' ? ` · lot ${esc(s.FUNDED_LOT || '')}` : ''}
-            <br><span class="muted">Còn thiếu ${money(c.remain)} · lộ trình ${c.daysLeft} ngày lãi: ${steps}</span></div>`;
+            <br><span class="muted">${a.phase === 'F' ? `Lộ trình: ${steps}` : `Còn thiếu ${money(c.remain)} · lộ trình ${c.daysLeft} ngày lãi: ${steps}`}</span></div>`;
     }
     if (closed) h += `<span class="pill grey">Cuối tuần — thị trường đóng</span>`;
     else if (!c.tradedToday) h += `<span class="pill yellow">Chưa đánh hôm nay${c.maxTrades > 1 ? ` · tối đa ${c.maxTrades} lệnh` : ''}</span>`;
