@@ -38,6 +38,8 @@ const CONFIG = {
   PAYOUT_FIRST_DAYS: 14, // Số ngày sau khi lên Funded mới được rút lần đầu
   PAYOUT_CAP: 6,        // Trần mỗi lần rút ở 2 lần rút đầu, % vốn ban đầu (5k -> $300)
   PAYOUT_WARN_DAYS: 2,  // GFT cam kết chi trả trong số NGÀY LÀM VIỆC này (không tính T7, CN); trễ hơn thì được thêm $1,000
+  TEACHER_SHARE: 50,    // Mỗi lần payout về, trả thầy bao nhiêu % để trừ nợ mua quỹ (sửa được ở trang Payout).
+                        //   Hết nợ thì 100% payout về mình. Muốn trả nhanh hơn thì sửa số trả thầy ở từng lần payout.
   PAYOUT_FEE: 3,        // Phí xử lý mỗi lần rút, % (GFT: 3%) -> rút $190 về tay ~$184.30
   DAY_RESET_TZ: "America/New_York", // Múi giờ tính ngày giao dịch
   DAY_RESET_HOUR: 17,   // Giờ sang ngày mới theo New York (17 = 5PM)
@@ -251,6 +253,7 @@ input:focus,select:focus{outline:2px solid var(--accent);outline-offset:1px}
 input:disabled,select:disabled{opacity:.6}
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .seg button{min-height:54px;border-radius:12px;border:2px solid var(--line);background:var(--bg);color:var(--text);font:inherit;font-size:18px;font-weight:700;cursor:pointer}
+.seg button.on{background:var(--accent);border-color:var(--accent);color:#fff}
 .seg button.on.g{background:var(--green);border-color:var(--green);color:#fff}
 .seg button.on.r{background:var(--red);border-color:var(--red);color:#fff}
 .swatches{display:flex;flex-wrap:wrap;gap:10px}
@@ -328,6 +331,7 @@ function normalize(d){
     accounts: (Array.isArray(d.accounts) ? d.accounts : []).map(a => ({ ...a, loginId: a.loginId || a.login4 || '', login4: last4(a.loginId || a.login4) })),
     results:  Array.isArray(d.results)  ? d.results  : [],
     payouts:  Array.isArray(d.payouts)  ? d.payouts  : [],
+    repays:   Array.isArray(d.repays)   ? d.repays   : [],   // trả thầy thêm ngoài payout (tiền túi)
     updatedAt: d.updatedAt || 0
   };
 }
@@ -342,6 +346,34 @@ function save(){
 // ---------- Tiện ích ----------
 const S = () => data.settings;
 const accById = id => data.accounts.find(a => a.id === id);
+// ---------- Nợ thầy ----------
+// Tài khoản mua bằng tiền mượn thầy (mặc định) hoặc tự mua. Tài khoản cũ chưa chọn = mượn thầy.
+const isSelf = a => a && a.src === 'tu';
+const SRC_NAME = { thay:'Mượn thầy', tu:'Tự mua' };
+const teacherShare = () => Math.min(100, Math.max(0, +S().TEACHER_SHARE || 0));
+function debtInfo(skipPayId){
+  const sumc = f => r2(data.accounts.filter(f).reduce((t, a) => t + (+a.cost || 0), 0));
+  const borrowed = sumc(a => !isSelf(a)), selfCost = sumc(isSelf);
+  const pays = data.payouts.filter(p => p.id !== skipPayId);
+  const paidPays = pays.filter(p => p.status === 'paid');
+  const recv = p => +(p.received ?? p.amount) || 0;
+  const received = r2(paidPays.reduce((t, p) => t + recv(p), 0));
+  const repaidPay = r2(paidPays.reduce((t, p) => t + (+p.repay || 0), 0));          // trả thầy từ payout đã về
+  const planned = r2(pays.filter(p => p.status !== 'paid').reduce((t, p) => t + (+p.repay || 0), 0)); // payout đang chờ, đã hẹn trả
+  const manual = r2((data.repays || []).reduce((t, x) => t + (+x.amount || 0), 0)); // trả thêm bằng tiền túi
+  const repaid = r2(repaidPay + manual);
+  const remain = Math.max(0, r2(borrowed - repaid));
+  return { borrowed, selfCost, received, repaidPay, planned, manual, repaid, remain,
+           over: Math.max(0, r2(repaid - borrowed)),                  // trả dư so với nợ (thưởng thêm thầy)
+           kept: r2(received - repaidPay),                             // payout mình giữ lại
+           profit: r2(received - borrowed - selfCost),                 // lợi nhuận ròng sau toàn bộ vốn mua quỹ
+           pct: borrowed ? Math.min(1, repaid / borrowed) : 0 };
+}
+// Gợi ý số trả thầy cho 1 lần payout: TEACHER_SHARE% số thực nhận, không vượt dư nợ còn lại (trừ cả phần đã hẹn ở payout khác)
+function suggestRepay(received, skipPayId){
+  const d = debtInfo(skipPayId), left = Math.max(0, r2(d.remain - d.planned));
+  return Math.min(left, r2((+received || 0) * teacherShare() / 100));
+}
 // Tài khoản còn đang đánh (chưa cháy, chưa hoàn thành)
 const isLive = a => (a.status || 'active') === 'active';
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -506,6 +538,7 @@ function render(){
       <span>Lệnh đang mở: <b>${active.filter(a => a.openOrder).length}</b></span></div>
     ${ordersOverview(active, today)}
     <div class="ov-line"><span>Vốn đã bỏ ra <b>${money(cost)}</b></span><span>Payout đã về <b>${money(paid)}</b></span></div>
+    ${(() => { const d = debtInfo(); return d.borrowed ? `<div class="ov-line"><span>Nợ thầy còn <b class="${d.remain ? 'neg' : 'pos'}">${d.remain ? money(d.remain) : 'Hết nợ'}</b></span><span>Đã trả <b>${money(d.repaid)}</b> / ${money(d.borrowed)}</span></div>` : ''; })()}
   </section>`;
 
   const chips = [['active','Đang chạy'],['P1','Vòng 1'],['P2','Vòng 2'],['F','Funded'],['passed','Hoàn thành'],['breached','Cháy']];
@@ -545,7 +578,7 @@ function card(a, c, closed){
   const tagCls = a.status === 'breached' ? 'tag-dead' : a.status === 'passed' ? 'tag-pass' : 'tag-' + a.phase;
   let h = `<article class="card ${a.status === 'passed' ? 'passed' : dead ? 'dead' : (!closed && c.doneToday ? 'done' : '')}" style="--acc:${dirColor(a)}">`;
   h += `<div class="c-top"><div><div class="c-name">${esc(a.label)}</div>
-        <div class="c-sub">${sizeLabel(a.size)}${a.batchNo ? ' · Lô ' + a.batchNo : ''} · ${a.loginId
+        <div class="c-sub">${sizeLabel(a.size)}${a.batchNo ? ' · Lô ' + a.batchNo : ''}${isSelf(a) ? ' · Tự mua' : ''} · ${a.loginId
           ? `<button class="idbtn" data-action="copy-id" data-v="${esc(a.loginId)}" title="Bấm để sao chép ID">ID ${idHtml(a.loginId)} <span class="cp">⧉</span></button>`
           : 'chưa nhập ID'}</div></div>
         <span class="tag ${tagCls}">${tagTxt}</span></div>`;
@@ -797,6 +830,7 @@ function renderPayout(){
     ${kpi('Đang chờ', money(sum(pending)), `${pending.length} lần`, pending.length ? '' : 'muted')}
     ${kpi('Lời/lỗ sau vốn', signed(sum(paid) - cost), `vốn đã bỏ ra ${money(cost)}`, sum(paid) - cost >= 0 ? 'pos' : 'neg')}
   </div></section>`;
+  h += debtSection();
 
   // Tài khoản Funded: khi nào rút được, rút được bao nhiêu
   h += `<section class="st-card"><h2>Tài khoản Funded</h2>`;
@@ -847,6 +881,8 @@ function renderPayout(){
     h += `<div class="pay-row"><div>
         <b>${a ? esc(a.label) : 'Tài khoản đã xoá'}</b> · ${fmtDay(p.requestDate)}<br>
         Rút <b>${money(p.amount)}</b> · nhận <b class="pos">${money(p.received ?? p.amount)}</b><br>
+        <span class="muted">Trả thầy <b>${money(+p.repay || 0)}</b> · mình giữ <b>${money(r2((+(p.received ?? p.amount) || 0) - (+p.repay || 0)))}</b></span>
+        <button class="btn sm" style="margin-left:6px" data-action="repay-edit" data-id="${p.id}">Sửa trả thầy</button><br>
         ${p.status === 'paid' ? `<span class="pill green">Đã về${p.paidDate ? ' ' + fmtDay(p.paidDate) : ''}</span>`
           : `<span class="pill ${late ? 'red' : 'yellow'}">Đang chờ ${waited} ngày làm việc · hạn ${fmtDay(due)}</span>
              ${late ? `<div class="alert red">⚠ GFT trễ quá ${lim} ngày làm việc — đủ điều kiện nhận thêm $1,000, nên liên hệ support</div>` : ''}`}
@@ -857,15 +893,85 @@ function renderPayout(){
   h += `<div class="foot"><button class="btn primary" data-action="pay-new">+ Ghi payout</button></div>`;
   document.getElementById('app').innerHTML = h;
 }
+function repayHint(d){
+  if (!d.borrowed) return 'Chưa có tài khoản nào mượn tiền thầy.';
+  const left = Math.max(0, r2(d.remain - d.planned));
+  return left > 0 ? `Gợi ý ${teacherShare()}% số thực nhận, tối đa bằng dư nợ còn ${money(left)}${d.planned ? ` (đã trừ ${money(d.planned)} hẹn trả ở payout đang chờ)` : ''}. Muốn trả nhiều hơn thì sửa số này.`
+                  : 'Đã hết nợ thầy → lần này để 0, payout về mình 100%.';
+}
+function debtSection(){
+  const d = debtInfo();
+  const nThay = data.accounts.filter(a => !isSelf(a) && +a.cost > 0).length, nTu = data.accounts.filter(a => isSelf(a) && +a.cost > 0).length;
+  let h = `<section class="st-card"><h2>Nợ thầy</h2><div class="kpis">
+    ${kpi('Tổng mượn thầy', money(d.borrowed), `${nThay} tài khoản mượn tiền`)}
+    ${kpi('Đã trả thầy', money(d.repaid), d.manual ? `từ payout ${money(d.repaidPay)} · trả thêm ${money(d.manual)}` : 'từ payout', 'pos')}
+    ${kpi('Dư nợ cuối', d.remain ? money(d.remain) : 'Hết nợ', d.planned ? `đã hẹn trả ${money(d.planned)} ở payout đang chờ` : (d.over ? `trả dư ${money(d.over)}` : ''), d.remain ? 'neg' : 'pos')}
+  </div>
+  <div class="wrbar" style="background:var(--red-bg)"><i style="display:block;height:100%;width:${(d.pct * 100).toFixed(1)}%;background:var(--green)"></i></div>
+  <div class="note">Đã trả ${(d.pct * 100).toFixed(0)}% nợ. Mỗi lần payout về trả thầy ${teacherShare()}% cho tới khi hết nợ, sau đó payout về mình 100%.</div>
+  <div class="kpis" style="margin-top:12px">
+    ${kpi('Payout đã về', money(d.received), 'thực nhận, sau phí')}
+    ${kpi('Mình giữ', money(d.kept), 'payout − phần trả thầy', 'pos')}
+    ${kpi('Lợi nhuận ròng', signed(d.profit), `payout − vốn mượn ${money(d.borrowed)} − vốn tự mua ${money(d.selfCost)}${nTu ? ` (${nTu} tk)` : ''}`, d.profit >= 0 ? 'pos' : 'neg')}
+  </div>
+  <div class="two" style="margin-top:12px;align-items:end">
+    <div class="field" style="margin:0"><label for="t-share">% payout trả thầy mỗi lần</label>
+      <input id="t-share" type="number" inputmode="decimal" min="0" max="100" step="1" value="${teacherShare()}"></div>
+    <button class="btn" data-action="repay-new">+ Trả thầy thêm (tiền túi)</button>
+  </div>`;
+  // Lịch sử trả thầy: từ payout đã về + trả thêm
+  const rows = [
+    ...data.payouts.filter(p => +p.repay > 0).map(p => ({ date:p.paidDate || p.requestDate, amt:+p.repay, txt:`Từ payout ${(accById(p.accountId) || {}).label || ''}${p.status === 'paid' ? '' : ' (đang chờ về)'}`, pending:p.status !== 'paid' })),
+    ...(data.repays || []).map(x => ({ date:x.date, amt:+x.amount, txt:'Trả thêm' + (x.note ? ' · ' + x.note : ''), id:x.id }))
+  ].sort((x, y) => (y.date || '').localeCompare(x.date || ''));
+  if (rows.length){
+    h += `<h3 style="margin-top:14px">Lịch sử trả thầy</h3><div class="list">${rows.map(x => `<div class="li"><span>${fmtDay(x.date)} · ${esc(x.txt)} · <b class="${x.pending ? 'muted' : 'pos'}">${money(x.amt)}</b></span>
+      ${x.id ? `<button class="btn sm danger" data-action="repay-del" data-id="${x.id}" data-confirm>Xoá</button>` : ''}</div>`).join('')}</div>`;
+  }
+  return h + `</section>`;
+}
+// Trả thầy thêm bằng tiền túi (ngoài payout)
+function openRepayForm(){
+  const d = debtInfo();
+  openSheet(sheetHead('Trả thầy thêm') + `
+    <p class="hint">Dư nợ hiện tại: <b>${money(d.remain)}</b>. Ghi khoản trả thầy ngoài payout (chuyển khoản, tiền mặt…).</p>
+    <div class="two"><div class="field"><label for="m-amt">Số tiền ($)</label><input id="m-amt" type="number" inputmode="decimal" min="0" step="0.01" value="${d.remain || ''}"></div>
+      <div class="field"><label for="m-date">Ngày trả</label><input id="m-date" type="date" value="${localDate(now())}"></div></div>
+    <div class="field"><label for="m-note">Ghi chú</label><input id="m-note" maxlength="60" placeholder="Ví dụ: chuyển khoản"></div>
+    <div class="err" id="m-err"></div><button class="btn primary" data-action="repay-save">Lưu</button>`);
+}
+function saveRepay(){
+  const g = id => document.getElementById(id), amount = r2(g('m-amt').value);
+  if (!(amount > 0)){ g('m-err').textContent = 'Nhập số tiền.'; return; }
+  data.repays.push({ id:uid(), amount, date:g('m-date').value || localDate(now()), note:g('m-note').value.trim(), createdAt:Date.now() });
+  closeSheet(); save(); toast(`Đã ghi trả thầy ${money(amount)} · dư nợ còn ${money(debtInfo().remain)}`);
+}
+// Sửa số trả thầy của 1 payout đã ghi (vd payout cũ chưa ghi, hoặc muốn trả nhiều hơn)
+function openRepayEdit(id){
+  const p = data.payouts.find(x => x.id === id); if (!p) return;
+  const recv = +(p.received ?? p.amount) || 0, d = debtInfo(p.id), sug = suggestRepay(recv, p.id);
+  ui.repayEdit = id;
+  openSheet(sheetHead('Trả thầy từ payout này') + `
+    <p class="hint">${esc((accById(p.accountId) || {}).label || '')} · ${fmtDay(p.requestDate)} · thực nhận <b>${money(recv)}</b></p>
+    <div class="field"><label for="e-repay">Trả thầy ($)</label><input id="e-repay" type="number" inputmode="decimal" min="0" step="0.01" value="${+p.repay || 0}">
+      <div class="hint">${repayHint(d)} Gợi ý: <b>${money(sug)}</b></div></div>
+    <div class="err" id="e-err"></div><button class="btn primary" data-action="repay-edit-save">Lưu</button>`);
+}
+function saveRepayEdit(){
+  const p = data.payouts.find(x => x.id === ui.repayEdit); if (!p) return;
+  const v = r2(document.getElementById('e-repay').value), recv = +(p.received ?? p.amount) || 0;
+  if (v < 0 || v > recv){ document.getElementById('e-err').textContent = 'Số trả thầy phải từ 0 đến số thực nhận.'; return; }
+  p.repay = v; closeSheet(); save(); toast(`Đã sửa: trả thầy ${money(v)} · dư nợ còn ${money(debtInfo().remain)}`);
+}
 function openPayoutForm(accId){
   const funded = data.accounts.filter(a => a.phase === 'F' && a.status !== 'passed');
   if (!funded.length){ toast('Chưa có tài khoản Funded nào để ghi payout.'); return; }
-  ui.pay = { accId: accId || funded[0].id, amount:'', received:'', date:localDate(now()), status:'pending', recvTouched:false };
+  ui.pay = { accId: accId || funded[0].id, amount:'', received:'', date:localDate(now()), status:'pending', recvTouched:false, repay:'', repayTouched:false };
   renderPayForm();
 }
 function keepPayInputs(){
   const g = id => document.getElementById(id); if (!g('p-amt')) return;
-  ui.pay.amount = g('p-amt').value; ui.pay.received = g('p-recv').value; ui.pay.date = g('p-date').value;
+  ui.pay.amount = g('p-amt').value; ui.pay.received = g('p-recv').value; ui.pay.date = g('p-date').value; ui.pay.repay = g('p-repay').value;
 }
 function renderPayForm(){
   const r = ui.pay, funded = data.accounts.filter(a => a.phase === 'F' && a.status !== 'passed'), a = accById(r.accId), pi = payInfo(a);
@@ -876,6 +982,10 @@ function renderPayForm(){
       <div class="field"><label for="p-amt">Số tiền rút ($)</label><input id="p-amt" type="number" inputmode="decimal" min="0" step="0.01" value="${esc(r.amount)}" placeholder="${pi.can ? r2(pi.can) : ''}"></div>
       <div class="field"><label for="p-recv">Thực nhận ($)</label><input id="p-recv" type="number" inputmode="decimal" min="0" step="0.01" value="${esc(r.received)}"></div>
     </div>`;
+  const d = debtInfo(), sug = suggestRepay(r.received || payNet(a, +r.amount || 0));
+  h += `<div class="field"><label for="p-repay">Trả thầy từ lần này ($)</label>
+        <input id="p-repay" type="number" inputmode="decimal" min="0" step="0.01" value="${esc(r.repayTouched ? r.repay : (sug || ''))}" placeholder="0">
+        <div class="hint" id="p-repay-hint">${repayHint(d)}</div></div>`;
   h += `<div class="field"><label for="p-date">Ngày yêu cầu rút</label><input id="p-date" type="date" value="${esc(r.date)}"></div>`;
   h += `<div class="field"><div class="lbl">Trạng thái</div><div class="seg">
       <button class="${r.status === 'pending' ? 'on r' : ''}" style="${r.status === 'pending' ? 'background:var(--yellow);border-color:var(--yellow);color:#111' : ''}" data-action="pay-st" data-v="pending">Đang chờ</button>
@@ -889,10 +999,12 @@ function savePayout(){
   const r = ui.pay, amount = r2(r.amount), received = r.received === '' ? payNet(accById(r.accId), amount) : r2(r.received);
   if (!(amount > 0)){ document.getElementById('p-err').textContent = 'Nhập số tiền rút.'; return; }
   if (!r.date){ document.getElementById('p-err').textContent = 'Chọn ngày yêu cầu rút.'; return; }
-  data.payouts.push({ id:uid(), accountId:r.accId, amount, received, requestDate:r.date, status:r.status,
+  const repay = r.repay === '' ? 0 : r2(r.repay);
+  if (repay < 0 || repay > received){ document.getElementById('p-err').textContent = 'Số trả thầy phải từ 0 đến số thực nhận.'; return; }
+  data.payouts.push({ id:uid(), accountId:r.accId, amount, received, repay, requestDate:r.date, status:r.status,
                       paidDate: r.status === 'paid' ? r.date : '', createdAt:Date.now() });
   closeSheet(); save();
-  toast(`Đã ghi payout ${money(received)}`);
+  toast(`Đã ghi payout ${money(received)}${repay ? ` · trả thầy ${money(repay)}, mình giữ ${money(r2(received - repay))}` : ''}`);
 }
 
 // ---------- Lưu lên mây (Supabase) + đăng nhập bằng mã cá nhân ----------
@@ -1257,7 +1369,7 @@ function passAccount(id){
   const nx = { id:uid(), label:a.label, loginId:nid, login4:last4(nid), size:a.size,
                cost:0,                       // tiền mua đã tính ở tài khoản Vòng 1, không cộng lại
                purchaseDate:a.purchaseDate, order:a.order, phase:to, status:'active',
-               fundedDate: to === 'F' ? today : '', goatGuardHits:0, prevId:a.id, batchNo:a.batchNo || 0 };
+               fundedDate: to === 'F' ? today : '', goatGuardHits:0, prevId:a.id, batchNo:a.batchNo || 0, src:a.src || 'thay' };
   data.accounts.push(nx);
   Object.assign(a, { status:'passed', passedDate:today, nextId:nx.id }); delete a.openOrder;
   save(); closeSheet();
@@ -1307,7 +1419,7 @@ function askBreach(a, c){
 // ---------- Thêm / sửa tài khoản ----------
 function openAccountForm(id){
   const a = id ? accById(id) : null;
-  ui.form = { id };
+  ui.form = { id, src: a && isSelf(a) ? 'tu' : 'thay' };
   let h = sheetHead(a ? 'Quản lý tài khoản' : 'Thêm tài khoản');
   if (a){
     h += statusBlock(a);
@@ -1321,6 +1433,10 @@ function openAccountForm(id){
         <div class="field"><label for="f-order">Thứ tự đánh</label><input id="f-order" type="number" inputmode="numeric" min="1" value="${esc(a.order)}"></div>
       </div>
       <div class="field"><label for="f-pdate">Ngày mua</label><input id="f-pdate" type="date" value="${esc(a.purchaseDate)}"></div>
+      ${`<div class="field"><div class="lbl">Tiền mua tài khoản</div><div class="seg">
+          <button class="${ui.form.src === 'tu' ? '' : 'on'}" data-action="f-src" data-v="thay">Mượn thầy (tính nợ)</button>
+          <button class="${ui.form.src === 'tu' ? 'on' : ''}" data-action="f-src" data-v="tu">Tự mua</button></div>
+          <div class="hint">Mượn thầy: tiền mua cộng vào nợ, trả dần từ payout. Tự mua: không tính nợ.</div></div>`}
       <div class="err" id="f-err"></div><button class="btn primary" data-action="acc-save">Lưu thay đổi</button>`;
     // Sửa tổng tiền cả lô (các tài khoản mua cùng lúc), app chia đều lại
     const lot = lotAccounts(a);
@@ -1349,6 +1465,10 @@ function openAccountForm(id){
         <div class="field"><label for="f-cost" id="f-cost-lbl">Số tiền đã bỏ ra cho lô này ($)</label>
           <input id="f-cost" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Nhập số tiền thật đã trả, ví dụ 59">
           <div class="hint" id="f-cost-hint"></div></div>
+        ${`<div class="field"><div class="lbl">Tiền mua tài khoản</div><div class="seg">
+          <button class="${ui.form.src === 'tu' ? '' : 'on'}" data-action="f-src" data-v="thay">Mượn thầy (tính nợ)</button>
+          <button class="${ui.form.src === 'tu' ? 'on' : ''}" data-action="f-src" data-v="tu">Tự mua</button></div>
+          <div class="hint">Mượn thầy: tiền mua cộng vào nợ, trả dần từ payout. Tự mua: không tính nợ.</div></div>`}
         <details class="more"><summary>Tuỳ chọn khác (size, vòng, ngày mua, tên)</summary>
           <div class="two">
             <div class="field"><label for="f-size">Size</label>
@@ -1435,7 +1555,9 @@ function saveAccount(){
               : (loginId && loginId.length < 4) ? 'ID phải có ít nhất 4 chữ số (hoặc để trống).'
               : (loginId && data.accounts.some(x => x.id !== f.id && x.loginId === loginId)) ? 'ID này đã có ở tài khoản khác.' : '';
     if (err){ g('f-err').textContent = err; return; }
-    Object.assign(accById(f.id), { label, loginId, login4:last4(loginId), cost, purchaseDate, order });
+    Object.assign(accById(f.id), { label, loginId, login4:last4(loginId), cost, purchaseDate, order, src:f.src });
+    // Tài khoản vòng sau (tạo khi pass) theo cùng nguồn tiền
+    for (let x = accById(accById(f.id).nextId); x; x = accById(x.nextId)) x.src = f.src;
     toast(`Đã lưu ${label}`);
   } else {
     const raw = g('f-login').value.trim();
@@ -1451,7 +1573,7 @@ function saveAccount(){
       : Math.max(1, parseInt(g('f-order').value, 10) || 1);
     for (const p of list){
       data.accounts.push({ id:uid(), label:p.label, loginId:p.loginId, login4:last4(p.loginId), size, cost:shares.shift(), purchaseDate,
-                           order:order++, phase, status:'active', fundedDate, goatGuardHits:0, batchNo });
+                           order:order++, phase, status:'active', fundedDate, goatGuardHits:0, batchNo, src:f.src });
     }
     toast(list.length > 1 ? `Đã thêm ${list.length} tài khoản` : `Đã thêm ${list[0].label}`);
   }
@@ -1505,6 +1627,12 @@ document.addEventListener('click', e => {
     case 'ord-close': { const aid = ui.ord.id; closeSheet(); openRecord(aid); break; }
     case 'pay-new': openPayoutForm(id || ''); break;
     case 'pay-save': savePayout(); break;
+    case 'repay-new': openRepayForm(); break;
+    case 'repay-save': saveRepay(); break;
+    case 'repay-del': data.repays = data.repays.filter(x => x.id !== id); save(); toast('Đã xoá khoản trả thầy'); break;
+    case 'repay-edit': openRepayEdit(id); break;
+    case 'repay-edit-save': saveRepayEdit(); break;
+    case 'f-src': ui.form.src = v; document.querySelectorAll('[data-action="f-src"]').forEach(b => b.classList.toggle('on', b.dataset.v === v)); break;
     case 'pay-paid': { const pp = data.payouts.find(x => x.id === id); if (pp){ pp.status = 'paid'; pp.paidDate = localDate(now()); save(); toast(`Đã đánh dấu payout ${money(pp.received ?? pp.amount)} đã về`); } break; }
     case 'pay-del': data.payouts = data.payouts.filter(x => x.id !== id); save(); toast('Đã xoá payout'); break;
     case 'pay-month': ui.payMonth = shiftMonth(ui.payMonth || localDate(now()).slice(0, 7), +v); render(); break;
@@ -1549,6 +1677,11 @@ document.addEventListener('input', e => {
   if (ui.rec && t.id === 'r-fee'){ ui.rec.fee = t.value; updateRecord(); }
   if (ui.pay && t.id === 'p-amt' && !ui.pay.recvTouched){ const rv = document.getElementById('p-recv'); rv.value = t.value ? payNet(accById(document.getElementById('p-acc').value), +t.value) : ''; }
   if (ui.pay && t.id === 'p-recv') ui.pay.recvTouched = true;
+  if (ui.pay && t.id === 'p-repay') ui.pay.repayTouched = true;
+  if (ui.pay && (t.id === 'p-amt' || t.id === 'p-recv') && !ui.pay.repayTouched){
+    const rv = +document.getElementById('p-recv').value || 0, s = suggestRepay(rv);
+    document.getElementById('p-repay').value = s || '';
+  }
   if (ui.form){
     if (t.id === 'f-login' || t.id === 'f-label') updateFormHints();
     if (t.id === 'f-cost') updateFormHints();
@@ -1565,6 +1698,7 @@ document.addEventListener('change', e => {
   }
   if (ui.form && t.id === 'f-size'){ document.getElementById('f-label').placeholder = autoLabel(+t.value, 0); updateFormHints(); }
   if (ui.pay && t.id === 'p-acc'){ keepPayInputs(); ui.pay.accId = t.value; renderPayForm(); }
+  if (t.id === 't-share'){ data.settings.TEACHER_SHARE = Math.min(100, Math.max(0, +t.value || 0)); save(); toast(`Mỗi lần payout trả thầy ${teacherShare()}%`); }
   if (ui.form && t.id === 'f-phase') document.getElementById('f-fdate-wrap').hidden = t.value !== 'F';
 });
 document.addEventListener('keydown', e => {
