@@ -1240,7 +1240,9 @@ function statusBlock(a){
           <div class="err" id="f-pass-err"></div>
           <button class="btn primary" style="background:var(--green)" data-action="acc-pass" data-id="${a.id}" data-confirm>✓ Pass → tạo tài khoản ${NEXT_NAME[a.phase]} mới${c.ready ? '' : ' (chưa đủ điều kiện)'}</button>`;
   }
+  const bl = r2(c.balance - c.floor);
   h += `<div style="height:10px"></div>
+        <div class="hint">${bl > 0 ? `Bấm Cháy sẽ tự ghi <b class="neg">1 lệnh thua ${signed(-bl)}</b> (số dư ${money(c.balance)} → sàn ${money(c.floor)}).` : `Số dư đã ở sàn ${money(c.floor)}, không ghi thêm lệnh.`}</div>
         <button class="btn danger" data-action="acc-breach" data-id="${a.id}" data-confirm>🔥 Cháy — kết thúc tài khoản này</button>`;
   return h;
 }
@@ -1271,10 +1273,26 @@ function unpassAccount(id){
 }
 function setBreached(id, on){
   const a = accById(id); if (!a) return;
+  let note = '';
+  if (on){
+    // Cháy: coi như lệnh cuối thua hết phần còn lại tới sàn Max drawdown (vd 4.650 - 4.500 = thua 150)
+    const day = tradingDayAt(now()), c = compute(a, day), loss = r2(c.balance - c.floor);
+    if (loss > 0){
+      const last = data.results.filter(r => r.accountId === a.id && r.kind !== 'adjust' && r.tradingDay === day && r.dir).sort((x, y) => y.createdAt - x.createdAt)[0];
+      const dir = a.openOrder ? ORDER_TYPES[a.openOrder.type].dir : last ? last.dir : '';
+      data.results.push({ id:uid(), accountId:a.id, phase:a.phase, tradingDay:day, dir, pnl:-loss, gross:-loss, fee:0, kind:'breach', createdAt:Date.now() });
+      note = ` · ghi lệnh thua ${signed(-loss)}`;
+    }
+  } else {
+    // Khôi phục: bỏ lệnh thua tự ghi lúc bấm Cháy
+    const n = data.results.length;
+    data.results = data.results.filter(r => !(r.accountId === a.id && r.phase === a.phase && r.kind === 'breach'));
+    if (data.results.length < n) note = ' · đã xoá lệnh thua lúc cháy';
+  }
   a.status = on ? 'breached' : 'active'; if (on) delete a.openOrder;
   a.breachedDate = on ? localDate(now()) : '';
   save(); closeSheet();
-  toast(on ? `${a.label} đã chuyển vào mục Cháy` : `Đã khôi phục ${a.label}`);
+  toast((on ? `${a.label} đã chuyển vào mục Cháy` : `Đã khôi phục ${a.label}`) + note);
 }
 // Sau khi lưu mà số dư chạm/thủng sàn: hỏi đánh dấu cháy luôn
 function askBreach(a, c){
@@ -1316,7 +1334,7 @@ function openAccountForm(id){
     }
     const recent = data.results.filter(r => r.accountId === a.id).sort((x, y) => y.createdAt - x.createdAt).slice(0, 15);
     h += `<h3>15 kết quả gần nhất</h3>`;
-    h += recent.length ? `<div class="list">${recent.map(r => `<div class="li"><span>${fmtDay(r.tradingDay)} · ${PHASES[r.phase]} · ${r.kind === 'adjust' ? 'Đối chiếu' : (r.dir === 'L' ? 'Buy' : 'Sell')} ·
+    h += recent.length ? `<div class="list">${recent.map(r => `<div class="li"><span>${fmtDay(r.tradingDay)} · ${PHASES[r.phase]} · ${r.kind === 'adjust' ? 'Đối chiếu' : r.kind === 'breach' ? 'Cháy' + (r.dir ? (r.dir === 'L' ? ' (Buy)' : ' (Sell)') : '') : (r.dir === 'L' ? 'Buy' : 'Sell')} ·
            <b class="${r.pnl > 0 ? 'pos' : 'neg'}">${signed(r.pnl)}</b></span>
            <button class="btn sm danger" data-action="res-del" data-id="${r.id}" data-confirm>Xoá</button></div>`).join('')}</div>`
       : `<div class="hint">Chưa có kết quả nào.</div>`;
