@@ -40,6 +40,7 @@ const CONFIG = {
   PAYOUT_WARN_DAYS: 2,  // GFT cam kết chi trả trong số NGÀY LÀM VIỆC này (không tính T7, CN); trễ hơn thì được thêm $1,000
   TEACHER_SHARE: 50,    // Mỗi lần payout về, trả thầy bao nhiêu % để trừ nợ mua quỹ (sửa được ở trang Payout).
                         //   Hết nợ thì 100% payout về mình. Muốn trả nhanh hơn thì sửa số trả thầy ở từng lần payout.
+  DISCIPLINE_TOL: 3,    // Chấm kỷ luật: SL/TP lệch trong khoảng ± bao nhiêu $ vẫn tính là đúng kế hoạch
   PAYOUT_FEE: 3,        // Phí xử lý mỗi lần rút, % (GFT: 3%) -> rút $190 về tay ~$184.30
   DAY_RESET_TZ: "America/New_York", // Múi giờ tính ngày giao dịch
   DAY_RESET_HOUR: 17,   // Giờ sang ngày mới theo New York (17 = 5PM)
@@ -61,6 +62,7 @@ const CONFIG = {
 :root{
   --bg:#f3f4f7; --card:#ffffff; --text:#15171c; --muted:#5d6470; --line:#dfe3e9; --chip:#eceff3;
   --accent:#1f5eff;
+  --s1:#257de0; --s2:#f47230; --s3:#00b894;
   --green:#12803c; --green-bg:#e2f5e9;
   --red:#cf2a1e; --red-bg:#fdeceb;
   --yellow:#8a5d00; --yellow-bg:#fff2cf;
@@ -71,6 +73,7 @@ const CONFIG = {
   :root:not([data-theme="light"]){
     --bg:#0e1014; --card:#181b21; --text:#eef0f3; --muted:#9aa3af; --line:#2b3038; --chip:#232830;
     --accent:#4d7dff;
+    --s1:#338ced; --s2:#e76624; --s3:#00a888;
     --green:#41d17a; --green-bg:#12301f;
     --red:#ff6b60; --red-bg:#3a1614;
     --yellow:#f5c451; --yellow-bg:#352a0d;
@@ -81,6 +84,7 @@ const CONFIG = {
 :root[data-theme="dark"]{
   --bg:#0e1014; --card:#181b21; --text:#eef0f3; --muted:#9aa3af; --line:#2b3038; --chip:#232830;
   --accent:#4d7dff;
+  --s1:#338ced; --s2:#e76624; --s3:#00a888;
   --green:#41d17a; --green-bg:#12301f;
   --red:#ff6b60; --red-bg:#3a1614;
   --yellow:#f5c451; --yellow-bg:#352a0d;
@@ -88,6 +92,14 @@ const CONFIG = {
   color-scheme:dark;
 }
 *{box-sizing:border-box}
+.radar{display:block;width:100%;max-width:460px;margin:0 auto;overflow:visible}
+.radar .ax{font-size:16px;fill:var(--text);font-weight:600}
+.radar .tk{font-size:13px;fill:var(--muted)}
+.radar .pt{stroke:var(--card);stroke-width:2}
+.radar .hit{fill:transparent;cursor:pointer}
+.rlegend{display:flex;gap:14px;flex-wrap:wrap;font-size:14px;margin:0 0 6px}
+.rlegend i{display:inline-block;width:12px;height:12px;border-radius:9px;margin-right:6px;vertical-align:-1px}
+.rtip{position:fixed;z-index:50;pointer-events:none;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:6px 10px;font-size:13px;box-shadow:0 4px 14px rgba(0,0,0,.15);display:none}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
 .wrap{max-width:640px;margin:0 auto;padding:16px 16px calc(40px + env(safe-area-inset-bottom))}
@@ -722,6 +734,131 @@ function groupRows(groups){
     return `<tr><td>${name}</td><td>${st.n}</td><td>${st.n ? pct(st.winRate) : '—'}</td><td>${st.n ? fx(st.rr) : '—'}</td><td class="${st.net > 0 ? 'pos' : st.net < 0 ? 'neg' : ''}">${st.n ? signed(st.net) : '—'}</td></tr>`;
   }).join('');
 }
+// ---------- Chấm điểm kỷ luật (biểu đồ mạng nhện) ----------
+const DISC_AXES = [
+  ['sl',  'Cắt lỗ đúng SL'],
+  ['tp',  'Chốt lời đúng TP'],
+  ['cnt', 'Đúng số lệnh/ngày'],
+  ['dir', 'Chống đánh 1 chiều'],
+  ['dd',  'Giữ lỗ ngày ≤ giới hạn']
+];
+const PHASE_SERIES = [['P1', 'Vòng 1', 'var(--s1)'], ['P2', 'Vòng 2', 'var(--s2)'], ['F', 'Funded', 'var(--s3)']];
+// TP kế hoạch ngay trước khi vào lệnh r: tính lại như app lúc đó (chỉ dùng các lệnh và payout có trước lệnh này)
+function planTPBefore(r){
+  const a = accById(r.accountId); if (!a) return 0;
+  const R = data.results, P = data.payouts;
+  try {
+    data.results = R.filter(x => x.createdAt < r.createdAt);
+    data.payouts = P.filter(x => (x.requestDate || '') < r.tradingDay);
+    return compute(a.phase === r.phase ? a : { ...a, phase:r.phase }, r.tradingDay).planTP;
+  } finally { data.results = R; data.payouts = P; }
+}
+function disciplineStats(list){
+  const s = S(), tol = Math.max(0, +s.DISCIPLINE_TOL || 0);
+  const trades = list.filter(r => r.kind !== 'adjust' && r.kind !== 'breach' && accById(r.accountId))
+                     .sort((x, y) => x.createdAt - y.createdAt);
+  const m = {}; DISC_AXES.forEach(([k]) => m[k] = { ok:0, n:0 });
+  const bad = [], gross = r => Math.abs(+(r.gross ?? r.pnl) || 0);
+  const note = (r, k, txt) => bad.push({ r, k, txt });
+  for (const r of trades){
+    const a = accById(r.accountId), g = gross(r), sg = +(r.gross ?? r.pnl) || 0;
+    if (sg < 0){                                                         // lệnh thua: lỗ có đúng SL không
+      const sl = slFor({ phase:r.phase }); m.sl.n++;
+      if (Math.abs(g - sl) <= tol) m.sl.ok++;
+      else note(r, 'sl', g > sl ? `lỗ ${money(g)}, vượt SL ${money(sl)} (+${money(g - sl)})` : `cắt sớm ${money(g)}, SL ${money(sl)}`);
+    } else if (sg > 0){                                                  // lệnh thắng: chốt có đúng TP kế hoạch không
+      const tp = planTPBefore(r);
+      if (tp > 0){
+        m.tp.n++;
+        if (Math.abs(g - tp) <= tol) m.tp.ok++;
+        else note(r, 'tp', g < tp ? `chốt ${money(g)}, sớm hơn TP ${money(tp)}` : `chốt ${money(g)}, xa hơn TP ${money(tp)}`);
+      }
+    }
+  }
+  // Theo từng tài khoản-ngày: số lệnh, thắng rồi còn đánh, lỗ ngày, hướng lệnh
+  const days = {};
+  trades.forEach(r => (days[r.accountId + '|' + r.phase + '|' + r.tradingDay] = days[r.accountId + '|' + r.phase + '|' + r.tradingDay] || []).push(r));
+  for (const list of Object.values(days)){
+    const r0 = list[0], a = accById(r0.accountId), size = +a.size, maxT = maxTradesFor({ phase:r0.phase });
+    const winLine = r2(size * s.DAY_WIN / 100);
+    let cum = 0, afterWin = false;
+    list.forEach((r, i) => { if (i > 0 && cum >= winLine) afterWin = true; cum += +r.pnl; });
+    m.cnt.n++;
+    if (list.length <= maxT && !afterWin) m.cnt.ok++;
+    else note(r0, 'cnt', afterWin ? `đã thắng ${money(winLine)}+ vẫn đánh tiếp (${list.length} lệnh)` : `${list.length} lệnh, tối đa ${maxT}`);
+    const lim = r2(size * s.DAILY_DD / 100); m.dd.n++;
+    if (-r2(cum) <= lim) m.dd.ok++; else note(r0, 'dd', `lỗ ngày ${money(-cum)}, giới hạn ${money(lim)}`);
+    if (r0.dir){
+      const st = dirState(a, r0.tradingDay); m.dir.n++;
+      if (st.level === 2 && r0.dir === st.dir) note(r0, 'dir', `${DIR_NAME[r0.dir]} sau ${st.streak} ngày ${DIR_NAME[st.dir]} liền`);
+      else m.dir.ok++;
+    }
+  }
+  const score = {}; DISC_AXES.forEach(([k]) => score[k] = m[k].n ? Math.round(m[k].ok / m[k].n * 100) : null);
+  const vals = Object.values(score).filter(v => v !== null);
+  return { m, score, total: vals.length ? Math.round(vals.reduce((t, v) => t + v, 0) / vals.length) : null, bad, n:trades.length };
+}
+function radarSvg(series){
+  const W = 520, H = 390, cx = W / 2, cy = 205, R = 128, N = DISC_AXES.length;
+  const ang = i => -Math.PI / 2 + i * 2 * Math.PI / N;
+  const pt = (i, v) => [cx + Math.cos(ang(i)) * R * v / 100, cy + Math.sin(ang(i)) * R * v / 100];
+  let h = `<svg class="radar" viewBox="0 0 ${W} ${H}" role="img" aria-label="Biểu đồ mạng nhện điểm kỷ luật">`;
+  for (const lv of [20, 40, 60, 80, 100])
+    h += `<polygon points="${DISC_AXES.map((_, i) => pt(i, lv).map(x => x.toFixed(1)).join(',')).join(' ')}" fill="none" stroke="var(--line)" stroke-width="1"/>`;
+  DISC_AXES.forEach(([, name], i) => {
+    const [x, y] = pt(i, 100), [lx, ly] = pt(i, 114);
+    const anchor = Math.abs(lx - cx) < 4 ? 'middle' : lx > cx ? 'start' : 'end';
+    // Tên trục xuống 2 dòng cho vừa màn hình điện thoại
+    const words = name.split(' '), cut = Math.ceil(words.length / 2), lines = [words.slice(0, cut).join(' '), words.slice(cut).join(' ')];
+    const y0 = i === 0 ? ly - 20 : ly > cy ? ly + 8 : ly - 6;
+    h += `<line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--line)" stroke-width="1"/>
+          <text class="ax" x="${lx.toFixed(1)}" y="${y0.toFixed(1)}" text-anchor="${anchor}">${lines.map((t, j) => `<tspan x="${lx.toFixed(1)}" dy="${j ? 17 : 0}">${t}</tspan>`).join('')}</text>`;
+  });
+  for (const lv of [50, 100]) h += `<text class="tk" x="${cx - 7}" y="${(cy - R * lv / 100 + 4).toFixed(1)}" text-anchor="end">${lv}</text>`;
+  for (const sr of series){
+    const P = DISC_AXES.map(([k], i) => pt(i, sr.d.score[k] ?? 0));
+    h += `<polygon points="${P.map(p => p.map(x => x.toFixed(1)).join(',')).join(' ')}" fill="${sr.color}" fill-opacity=".10" stroke="${sr.color}" stroke-width="2" stroke-linejoin="round"/>`;
+  }
+  for (const sr of series) DISC_AXES.forEach(([k, name], i) => {
+    const [x, y] = pt(i, sr.d.score[k] ?? 0), mm = sr.d.m[k];
+    const tip = `${sr.name} · ${name}: ${sr.d.score[k] ?? '—'}${mm.n ? ` (${mm.ok}/${mm.n} đúng)` : ' (chưa có dữ liệu)'}`;
+    h += `<circle class="pt" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5" fill="${sr.d.score[k] === null ? 'var(--card)' : sr.color}" ${sr.d.score[k] === null ? `stroke="${sr.color}"` : ''}/>
+          <circle class="hit" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="14" data-tip="${esc(tip)}"/>`;
+  });
+  return h + `</svg>`;
+}
+function disciplineSection(trades){
+  const tol = Math.max(0, +S().DISCIPLINE_TOL || 0);
+  const series = PHASE_SERIES.map(([ph, name, color]) => ({ ph, name, color, d: disciplineStats(trades.filter(r => r.phase === ph)) }))
+                             .filter(sr => sr.d.n);
+  if (!series.length) return '';
+  const all = series.length > 1 ? disciplineStats(trades) : series[0].d;
+  const cls = v => v === null ? 'muted' : v >= 90 ? 'pos' : v >= 70 ? '' : 'neg';
+  let h = `<section class="st-card"><h2>Kỷ luật giao dịch (mạng nhện)</h2>
+    <div class="kpis">${kpi('Điểm kỷ luật chung', all.total === null ? '—' : all.total + '/100', `trung bình 5 tiêu chí · ${all.n} lệnh`, cls(all.total))}
+      ${kpi('Số lỗi kỷ luật', all.bad.length, 'xem danh sách bên dưới', all.bad.length ? 'neg' : 'pos')}</div>
+    ${series.length > 1 ? `<div class="rlegend" style="margin-top:12px">${series.map(sr => `<span><i style="background:${sr.color}"></i>${sr.name}</span>`).join('')}</div>` : ''}
+    ${radarSvg(series)}
+    <table class="st-tbl"><tr><th style="text-align:left">Tiêu chí</th>${series.map(sr => `<th>${sr.name}</th>`).join('')}</tr>
+    ${DISC_AXES.map(([k, name]) => `<tr><td style="text-align:left">${name}</td>${series.map(sr => { const v = sr.d.score[k], mm = sr.d.m[k];
+        return `<td class="${cls(v)}">${v === null ? '—' : v}<span class="muted" style="font-size:12px">${mm.n ? ` ${mm.ok}/${mm.n}` : ''}</span></td>`; }).join('')}</tr>`).join('')}
+    </table>
+    <div class="note">Điểm = % lần làm đúng (100 = tuyệt đối). SL/TP lệch trong ±${money(tol)} vẫn tính là đúng. SL so với mức SL của vòng (Vòng 1-2 ${money(S().SL)}, Funded ${money(S().FUNDED_SL)}); TP so với TP kế hoạch app gợi ý ngay trước lệnh đó. Dùng số chưa trừ phí. Lệnh ghi lúc bấm Cháy không tính.</div>`;
+  const NAMES = Object.fromEntries(DISC_AXES);
+  const bad = all.bad.slice().sort((x, y) => y.r.tradingDay.localeCompare(x.r.tradingDay) || y.r.createdAt - x.r.createdAt).slice(0, 20);
+  if (bad.length) h += `<h3 style="margin-top:14px">Lỗi gần nhất${all.bad.length > 20 ? ` (20/${all.bad.length})` : ''}</h3><div class="list">${bad.map(b => `<div class="li"><span>${fmtDay(b.r.tradingDay)} · ${esc((accById(b.r.accountId) || {}).label || '')} · <b>${NAMES[b.k]}</b>: ${esc(b.txt)}</span></div>`).join('')}</div>`;
+  return h + `</section>`;
+}
+// Tooltip khi rê/chạm vào điểm trên biểu đồ mạng nhện
+(() => {
+  let tip = null;
+  const show = (el, x, y) => { if (!tip){ tip = document.createElement('div'); tip.className = 'rtip'; document.body.appendChild(tip); }
+    tip.textContent = el.dataset.tip; tip.style.display = 'block';
+    tip.style.left = Math.min(x + 12, innerWidth - tip.offsetWidth - 8) + 'px'; tip.style.top = (y - tip.offsetHeight - 10) + 'px'; };
+  document.addEventListener('pointerover', e => { const el = e.target.closest && e.target.closest('[data-tip]'); if (el) show(el, e.clientX, e.clientY); });
+  document.addEventListener('pointerout', e => { if (tip && e.target.closest && e.target.closest('[data-tip]')) tip.style.display = 'none'; });
+  document.addEventListener('scroll', () => { if (tip) tip.style.display = 'none'; }, true);
+})();
 function renderStats(){
   const accs = data.accounts;
   const inAcc = r => ui.stAcc === 'all' ? true : ui.stAcc === 'live' ? isLive(accById(r.accountId) || {}) : r.accountId === ui.stAcc;
@@ -749,6 +886,7 @@ function renderStats(){
       ${kpi('Tổng R', (st.totalR >= 0 ? '+' : '') + fx(st.totalR, 1) + ' R', `1R = SL ${money(S().SL)}`, st.totalR >= 0 ? 'pos' : 'neg')}
     </div>
     <div class="wrbar" title="Tỷ lệ thắng"><i style="width:${st.winRate * 100}%"></i></div></section>`;
+    h += disciplineSection(trades);
 
     h += `<section class="st-card eq"><h2>Đường lãi lỗ cộng dồn (Equity curve)</h2>${equitySvg(st.curve)}
       <div class="note">Sụt giảm lớn nhất từ đỉnh (Max drawdown): <b class="neg">${money(st.mdd)}</b></div></section>`;
