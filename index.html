@@ -92,7 +92,16 @@ const CONFIG = {
   color-scheme:dark;
 }
 *{box-sizing:border-box}
-.radar{display:block;width:100%;max-width:460px;margin:0 auto;overflow:visible}
+.radar{display:block;width:100%;max-width:340px;margin:0 auto;overflow:visible}
+.disc-hd{display:flex;align-items:baseline;justify-content:space-between}
+.disc-hd h2{margin:0}
+.disc-score{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+.disc-score small{font-size:13px;color:var(--muted);font-weight:600}
+.disc .rlegend{justify-content:center;font-size:13px;margin:6px 0 0}
+.disc-bad{margin-top:4px;font-size:14px}
+.disc-bad summary{cursor:pointer;color:var(--muted);font-weight:600;padding:4px 0}
+.disc-bad div{padding:5px 0;border-top:1px solid var(--line);color:var(--muted)}
+.disc-bad b{color:var(--text)}
 .radar .ax{font-size:16px;fill:var(--text);font-weight:600}
 .radar .tk{font-size:13px;fill:var(--muted)}
 .radar .pt{stroke:var(--card);stroke-width:2}
@@ -337,6 +346,7 @@ function normalize(d){
   delete settings.ACCOUNT_PRICES; delete settings.COMBO_PRICES;   // bản cũ: giá tự điền, nay nhập tay
   delete settings.CLOUD_URL; delete settings.CLOUD_KEY;           // cấu hình máy chủ luôn lấy từ CONFIG
   return {
+    ...d,                                   // giữ mọi trường khác (bản sau thêm mới thì bản này không làm mất)
     version: 1,
     settings,
     // Bản cũ chỉ lưu 4 số cuối (login4); bản mới lưu nguyên ID (loginId)
@@ -833,14 +843,14 @@ function disciplineSection(trades){
   if (!series.length) return '';
   const all = series.length > 1 ? disciplineStats(trades) : series[0].d;
   const cls = v => v === null ? 'muted' : v >= 90 ? 'pos' : v >= 70 ? '' : 'neg';
-  let h = `<section class="st-card"><h2>Kỷ luật giao dịch (mạng nhện)</h2>
-    <div class="kpis">${kpi('Điểm kỷ luật chung', all.total === null ? '—' : all.total + '/100', `trung bình 5 tiêu chí · ${all.n} lệnh`, cls(all.total))}
-      ${kpi('Số lỗi kỷ luật', all.bad.length, 'xem danh sách bên dưới', all.bad.length ? 'neg' : 'pos')}</div>
-    ${series.length > 1 ? `<div class="rlegend" style="margin-top:12px">${series.map(sr => `<span><i style="background:${sr.color}"></i>${sr.name}</span>`).join('')}</div>` : ''}
+  const SHORT = { sl:'SL', tp:'TP', cnt:'Số lệnh', dir:'Hướng', dd:'Lỗ ngày' };
+  let h = `<section class="st-card disc"><div class="disc-hd"><h2>Kỷ luật</h2>
+      <span class="disc-score ${cls(all.total)}">${all.total === null ? '—' : all.total}<small>/100</small></span></div>
+    ${series.length > 1 ? `<div class="rlegend">${series.map(sr => `<span><i style="background:${sr.color}"></i>${sr.name}</span>`).join('')}</div>` : ''}
     ${radarSvg(series)}`;
-  const NAMES = Object.fromEntries(DISC_AXES);
-  const bad = all.bad.slice().sort((x, y) => y.r.tradingDay.localeCompare(x.r.tradingDay) || y.r.createdAt - x.r.createdAt).slice(0, 20);
-  if (bad.length) h += `<h3 style="margin-top:14px">Lỗi gần nhất${all.bad.length > 20 ? ` (20/${all.bad.length})` : ''}</h3><div class="list">${bad.map(b => `<div class="li"><span>${fmtDay(b.r.tradingDay)} · ${esc((accById(b.r.accountId) || {}).label || '')} · <b>${NAMES[b.k]}</b>: ${esc(b.txt)}</span></div>`).join('')}</div>`;
+  const bad = all.bad.slice().sort((x, y) => y.r.tradingDay.localeCompare(x.r.tradingDay) || y.r.createdAt - x.r.createdAt).slice(0, 10);
+  if (bad.length) h += `<details class="disc-bad"><summary>${all.bad.length} lỗi${all.bad.length > 10 ? ' · 10 gần nhất' : ''}</summary>${bad.map(b =>
+      `<div>${fmtDay(b.r.tradingDay).replace(/^\S+ /, '')} · ${esc(((accById(b.r.accountId) || {}).label || '').replace(/^GFT\s*/, ''))} · <b>${SHORT[b.k]}</b> ${esc(b.txt)}</div>`).join('')}</details>`;
   return h + `</section>`;
 }
 // Tooltip khi rê/chạm vào điểm trên biểu đồ mạng nhện
