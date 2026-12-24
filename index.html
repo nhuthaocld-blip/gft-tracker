@@ -23,9 +23,10 @@ const CONFIG = {
                         //   (Vòng 1: 400 - 2x50 = $300; Vòng 2: 300 - 2x50 = $200; thua thì TP tự nâng lên)
   GOAT_GUARD: 2,        // Ngưỡng Goat Guard, % vốn ban đầu (5k -> $100)
   // --- Chiến lược vòng Funded (theo thầy) ---
-  FUNDED_SL: 80,        // SL mỗi lệnh ở Funded, $ (thầy: 75-80, khoảng 1.5% vì quỹ chỉ cho tối đa 2%)
-  FUNDED_TARGET: 190,   // Lãi mỗi kỳ rút, $ (thầy: tầm 190-199 thì rút)
-  FUNDED_NEXT_TP: 30,   // TP các ngày sau ở Funded, $ (ngày đầu = 190 - 3x30 = $100; thua thì cộng dồn vào TP này)
+  FUNDED_SL: 75,        // SL mỗi lệnh ở Funded, $
+  FUNDED_FIRST_TP: 100, // TP ngày đầu mỗi kỳ Funded (sau mỗi lần payout bắt đầu lại), $
+  FUNDED_NEXT_TP: 35,   // TP các ngày sau, $. Đánh tới khi muốn rút thì rút, không có mục tiêu cố định.
+                        //   Thua thì hôm sau TP = TP hôm qua + số đã lỗ (vd lỗ 75 ở ngày TP 35 -> hôm sau TP 110)
   FUNDED_LOT: "0.05–0.06", // Lot gợi ý ở Funded (chỉ để hiển thị)
   // --- Phí giao dịch (commission), app tự trừ mỗi khi ghi kết quả ---
   COMMISSION_PER_LOT: 5, // Phí cho mỗi 1 lot, $ (0.06 lot ≈ $0.30)
@@ -38,6 +39,9 @@ const CONFIG = {
   PAYOUT_FIRST_DAYS: 14, // Số ngày sau khi lên Funded mới được rút lần đầu
   PAYOUT_CAP: 6,        // Trần mỗi lần rút ở 2 lần rút đầu, % vốn ban đầu (5k -> $300)
   PAYOUT_WARN_DAYS: 2,  // GFT cam kết chi trả trong số NGÀY LÀM VIỆC này (không tính T7, CN); trễ hơn thì được thêm $1,000
+  TEACHER_SHARE: 50,    // Mỗi lần payout về, trả thầy bao nhiêu % để trừ nợ mua quỹ (sửa được ở trang Payout).
+                        //   Hết nợ thì 100% payout về mình. Muốn trả nhanh hơn thì sửa số trả thầy ở từng lần payout.
+  DISCIPLINE_TOL: 3,    // Chấm kỷ luật: SL/TP lệch trong khoảng ± bao nhiêu $ vẫn tính là đúng kế hoạch
   PAYOUT_FEE: 3,        // Phí xử lý mỗi lần rút, % (GFT: 3%) -> rút $190 về tay ~$184.30
   DAY_RESET_TZ: "America/New_York", // Múi giờ tính ngày giao dịch
   DAY_RESET_HOUR: 17,   // Giờ sang ngày mới theo New York (17 = 5PM)
@@ -59,6 +63,7 @@ const CONFIG = {
 :root{
   --bg:#f3f4f7; --card:#ffffff; --text:#15171c; --muted:#5d6470; --line:#dfe3e9; --chip:#eceff3;
   --accent:#1f5eff;
+  --s1:#257de0; --s2:#f47230; --s3:#00b894;
   --green:#12803c; --green-bg:#e2f5e9;
   --red:#cf2a1e; --red-bg:#fdeceb;
   --yellow:#8a5d00; --yellow-bg:#fff2cf;
@@ -69,6 +74,7 @@ const CONFIG = {
   :root:not([data-theme="light"]){
     --bg:#0e1014; --card:#181b21; --text:#eef0f3; --muted:#9aa3af; --line:#2b3038; --chip:#232830;
     --accent:#4d7dff;
+    --s1:#338ced; --s2:#e76624; --s3:#00a888;
     --green:#41d17a; --green-bg:#12301f;
     --red:#ff6b60; --red-bg:#3a1614;
     --yellow:#f5c451; --yellow-bg:#352a0d;
@@ -79,6 +85,7 @@ const CONFIG = {
 :root[data-theme="dark"]{
   --bg:#0e1014; --card:#181b21; --text:#eef0f3; --muted:#9aa3af; --line:#2b3038; --chip:#232830;
   --accent:#4d7dff;
+  --s1:#338ced; --s2:#e76624; --s3:#00a888;
   --green:#41d17a; --green-bg:#12301f;
   --red:#ff6b60; --red-bg:#3a1614;
   --yellow:#f5c451; --yellow-bg:#352a0d;
@@ -86,6 +93,23 @@ const CONFIG = {
   color-scheme:dark;
 }
 *{box-sizing:border-box}
+.radar{display:block;width:100%;max-width:340px;margin:0 auto;overflow:visible}
+.disc-hd{display:flex;align-items:baseline;justify-content:space-between}
+.disc-hd h2{margin:0}
+.disc-score{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+.disc-score small{font-size:13px;color:var(--muted);font-weight:600}
+.disc .rlegend{justify-content:center;font-size:13px;margin:6px 0 0}
+.disc-bad{margin-top:4px;font-size:14px}
+.disc-bad summary{cursor:pointer;color:var(--muted);font-weight:600;padding:4px 0}
+.disc-bad div{padding:5px 0;border-top:1px solid var(--line);color:var(--muted)}
+.disc-bad b{color:var(--text)}
+.radar .ax{font-size:16px;fill:var(--text);font-weight:600}
+.radar .tk{font-size:13px;fill:var(--muted)}
+.radar .pt{stroke:var(--card);stroke-width:2}
+.radar .hit{fill:transparent;cursor:pointer}
+.rlegend{display:flex;gap:14px;flex-wrap:wrap;font-size:14px;margin:0 0 6px}
+.rlegend i{display:inline-block;width:12px;height:12px;border-radius:9px;margin-right:6px;vertical-align:-1px}
+.rtip{position:fixed;z-index:50;pointer-events:none;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:6px 10px;font-size:13px;box-shadow:0 4px 14px rgba(0,0,0,.15);display:none}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
 .wrap{max-width:640px;margin:0 auto;padding:16px 16px calc(40px + env(safe-area-inset-bottom))}
@@ -251,6 +275,7 @@ input:focus,select:focus{outline:2px solid var(--accent);outline-offset:1px}
 input:disabled,select:disabled{opacity:.6}
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .seg button{min-height:54px;border-radius:12px;border:2px solid var(--line);background:var(--bg);color:var(--text);font:inherit;font-size:18px;font-weight:700;cursor:pointer}
+.seg button.on{background:var(--accent);border-color:var(--accent);color:#fff}
 .seg button.on.g{background:var(--green);border-color:var(--green);color:#fff}
 .seg button.on.r{background:var(--red);border-color:var(--red);color:#fff}
 .swatches{display:flex;flex-wrap:wrap;gap:10px}
@@ -287,6 +312,7 @@ const PHASES = { P1:'Vòng 1', P2:'Vòng 2', F:'Funded' };
 const WD = ['CN','T2','T3','T4','T5','T6','T7'];
 
 let storageOk = true;
+const USER_SETTINGS = ['TEACHER_SHARE'];   // các cài đặt sửa được trong app
 let data = load();
 const ui = { filter:'active', rec:null, form:null, ord:null, pay:null, view:'main', stAcc:'all', stPhase:'all', payMonth:'' };
 // Giao diện sáng/tối: auto (theo máy) -> light -> dark, nhớ trên máy này
@@ -318,16 +344,21 @@ function load(){
 function normalize(d){
   d = (d && typeof d === 'object') ? d : {};
   const saved = d.settings || {};
-  const settings = { ...CONFIG, ...saved };
+  // Luật/chiến lược luôn lấy từ CONFIG ở đầu file (sửa ở đó là có hiệu lực ngay).
+  // Chỉ giữ lại các số bạn chỉnh trong app.
+  const settings = { ...CONFIG };
+  for (const k of USER_SETTINGS) if (saved[k] !== undefined) settings[k] = saved[k];
   delete settings.ACCOUNT_PRICES; delete settings.COMBO_PRICES;   // bản cũ: giá tự điền, nay nhập tay
   delete settings.CLOUD_URL; delete settings.CLOUD_KEY;           // cấu hình máy chủ luôn lấy từ CONFIG
   return {
+    ...d,                                   // giữ mọi trường khác (bản sau thêm mới thì bản này không làm mất)
     version: 1,
     settings,
     // Bản cũ chỉ lưu 4 số cuối (login4); bản mới lưu nguyên ID (loginId)
     accounts: (Array.isArray(d.accounts) ? d.accounts : []).map(a => ({ ...a, loginId: a.loginId || a.login4 || '', login4: last4(a.loginId || a.login4) })),
     results:  Array.isArray(d.results)  ? d.results  : [],
     payouts:  Array.isArray(d.payouts)  ? d.payouts  : [],
+    repays:   Array.isArray(d.repays)   ? d.repays   : [],   // trả thầy thêm ngoài payout (tiền túi)
     updatedAt: d.updatedAt || 0
   };
 }
@@ -342,6 +373,34 @@ function save(){
 // ---------- Tiện ích ----------
 const S = () => data.settings;
 const accById = id => data.accounts.find(a => a.id === id);
+// ---------- Nợ thầy ----------
+// Tài khoản mua bằng tiền mượn thầy (mặc định) hoặc tự mua. Tài khoản cũ chưa chọn = mượn thầy.
+const isSelf = a => a && a.src === 'tu';
+const SRC_NAME = { thay:'Mượn thầy', tu:'Tự mua' };
+const teacherShare = () => Math.min(100, Math.max(0, +S().TEACHER_SHARE || 0));
+function debtInfo(skipPayId){
+  const sumc = f => r2(data.accounts.filter(f).reduce((t, a) => t + (+a.cost || 0), 0));
+  const borrowed = sumc(a => !isSelf(a)), selfCost = sumc(isSelf);
+  const pays = data.payouts.filter(p => p.id !== skipPayId);
+  const paidPays = pays.filter(p => p.status === 'paid');
+  const recv = p => +(p.received ?? p.amount) || 0;
+  const received = r2(paidPays.reduce((t, p) => t + recv(p), 0));
+  const repaidPay = r2(paidPays.reduce((t, p) => t + (+p.repay || 0), 0));          // trả thầy từ payout đã về
+  const planned = r2(pays.filter(p => p.status !== 'paid').reduce((t, p) => t + (+p.repay || 0), 0)); // payout đang chờ, đã hẹn trả
+  const manual = r2((data.repays || []).reduce((t, x) => t + (+x.amount || 0), 0)); // trả thêm bằng tiền túi
+  const repaid = r2(repaidPay + manual);
+  const remain = Math.max(0, r2(borrowed - repaid));
+  return { borrowed, selfCost, received, repaidPay, planned, manual, repaid, remain,
+           over: Math.max(0, r2(repaid - borrowed)),                  // trả dư so với nợ (thưởng thêm thầy)
+           kept: r2(received - repaidPay),                             // payout mình giữ lại
+           profit: r2(received - borrowed - selfCost),                 // lợi nhuận ròng sau toàn bộ vốn mua quỹ
+           pct: borrowed ? Math.min(1, repaid / borrowed) : 0 };
+}
+// Gợi ý số trả thầy cho 1 lần payout: TEACHER_SHARE% số thực nhận, không vượt dư nợ còn lại (trừ cả phần đã hẹn ở payout khác)
+function suggestRepay(received, skipPayId){
+  const d = debtInfo(skipPayId), left = Math.max(0, r2(d.remain - d.planned));
+  return Math.min(left, r2((+received || 0) * teacherShare() / 100));
+}
 // Tài khoản còn đang đánh (chưa cháy, chưa hoàn thành)
 const isLive = a => (a.status || 'active') === 'active';
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -420,7 +479,7 @@ function compute(acc, today){
   const pays = acc.phase === 'F' ? data.payouts.filter(p => p.accountId === acc.id) : [];
   const balance = r2(size + res.reduce((t, r) => t + +r.pnl, 0) - pays.reduce((t, p) => t + +p.amount, 0));
   const profit = r2(balance - size);
-  const target = acc.phase === 'P1' ? r2(size * s.P1_TARGET / 100) : acc.phase === 'P2' ? r2(size * s.P2_TARGET / 100) : r2(+s.FUNDED_TARGET || 0);
+  const target = acc.phase === 'P1' ? r2(size * s.P1_TARGET / 100) : acc.phase === 'P2' ? r2(size * s.P2_TARGET / 100) : 0;
   const remain = Math.max(0, r2(target - profit));
   const lastPay = pays.map(p => p.requestDate).sort().pop() || '';
   const dayPnl = {};
@@ -439,11 +498,15 @@ function compute(acc, today){
   // Kế hoạch TP hôm nay: các ngày còn lại mỗi ngày PLAN_NEXT_TP, hôm nay gánh phần còn thiếu
   const daysLeft = Math.max(1, minDays - winDays);
   const planNext = Math.max(acc.phase === 'F' ? +s.FUNDED_NEXT_TP || 0 : +s.PLAN_NEXT_TP || 0, r2(size * s.DAY_WIN / 100));
-  // Funded: đủ lãi kỳ này và đủ ngày lãi thì dừng, đi rút tiền
-  const payReady = acc.phase === 'F' && remain <= 0 && winDays >= minDays;
-  const planTP = ready || payReady ? 0 : r2(Math.max(planNext, remain - (daysLeft - 1) * planNext));
+  // Funded: lãi kỳ này (từ sau payout gần nhất). Lộ trình 100 -> 35 -> 35 ...; TP = mốc lộ trình - lãi kỳ này,
+  // nên thua bao nhiêu thì hôm sau TP cộng thêm bấy nhiêu. Đánh tới khi muốn rút.
+  const cycleProfit = r2(Object.values(dayPnl).reduce((t, v) => t + v, 0));
+  const payReady = acc.phase === 'F' && winDays >= minDays && cycleProfit > 0;   // đủ ngày lãi, rút lúc nào tuỳ bạn
+  const fundedPath = r2((+s.FUNDED_FIRST_TP || 0) + winDays * (+s.FUNDED_NEXT_TP || 0));
+  const planTP = ready ? 0 : acc.phase === 'F' ? r2(Math.max(planNext, fundedPath - cycleProfit))
+                                             : r2(Math.max(planNext, remain - (daysLeft - 1) * planNext));
   const fundedDays = acc.phase === 'F' && acc.fundedDate ? daysBetween(acc.fundedDate, localDate(now())) : null;
-  return { balance, profit, target, remain, winDays, minDays, floor, buffer, slLeft, ready, payReady, sl, fundedDays, daysLeft, planNext, planTP,
+  return { cycleProfit, balance, profit, target, remain, winDays, minDays, floor, buffer, slLeft, ready, payReady, sl, fundedDays, daysLeft, planNext, planTP,
            tradedToday: todayTrades.length > 0, todayPnl: r2(todayTrades.reduce((t, r) => t + +r.pnl, 0)),
            ...dayLimit(acc, todayTrades, size) };
 }
@@ -506,6 +569,7 @@ function render(){
       <span>Lệnh đang mở: <b>${active.filter(a => a.openOrder).length}</b></span></div>
     ${ordersOverview(active, today)}
     <div class="ov-line"><span>Vốn đã bỏ ra <b>${money(cost)}</b></span><span>Payout đã về <b>${money(paid)}</b></span></div>
+    ${(() => { const d = debtInfo(); return d.borrowed ? `<div class="ov-line"><span>Nợ thầy còn <b class="${d.remain ? 'neg' : 'pos'}">${d.remain ? money(d.remain) : 'Hết nợ'}</b></span><span>Đã trả <b>${money(d.repaid)}</b> / ${money(d.borrowed)}</span></div>` : ''; })()}
   </section>`;
 
   const chips = [['active','Đang chạy'],['P1','Vòng 1'],['P2','Vòng 2'],['F','Funded'],['passed','Hoàn thành'],['breached','Cháy']];
@@ -545,7 +609,7 @@ function card(a, c, closed){
   const tagCls = a.status === 'breached' ? 'tag-dead' : a.status === 'passed' ? 'tag-pass' : 'tag-' + a.phase;
   let h = `<article class="card ${a.status === 'passed' ? 'passed' : dead ? 'dead' : (!closed && c.doneToday ? 'done' : '')}" style="--acc:${dirColor(a)}">`;
   h += `<div class="c-top"><div><div class="c-name">${esc(a.label)}</div>
-        <div class="c-sub">${sizeLabel(a.size)}${a.batchNo ? ' · Lô ' + a.batchNo : ''} · ${a.loginId
+        <div class="c-sub">${sizeLabel(a.size)}${a.batchNo ? ' · Lô ' + a.batchNo : ''}${isSelf(a) ? ' · Tự mua' : ''} · ${a.loginId
           ? `<button class="idbtn" data-action="copy-id" data-v="${esc(a.loginId)}" title="Bấm để sao chép ID">ID ${idHtml(a.loginId)} <span class="cp">⧉</span></button>`
           : 'chưa nhập ID'}</div></div>
         <span class="tag ${tagCls}">${tagTxt}</span></div>`;
@@ -558,9 +622,7 @@ function card(a, c, closed){
     h += `<div class="row"><span>${c.remain > 0 ? `Còn thiếu <b>${money(c.remain)}</b> / ${money(c.target)}` : `<b class="pos">Đã đạt mục tiêu ${money(c.target)}</b>`}</span>
           <span>Ngày lãi ${dots(c.winDays, c.minDays)} <b>${c.winDays}/${c.minDays}</b></span></div>`;
   } else {
-    const pct = c.target > 0 ? Math.max(0, Math.min(1, c.profit / c.target)) * 100 : 0;
-    h += `<div class="bar"><i style="width:${pct}%"></i></div>`;
-    h += `<div class="row"><span>${c.remain > 0 ? `Lãi kỳ rút còn thiếu <b>${money(c.remain)}</b> / ${money(c.target)}` : `<b class="pos">Đủ lãi kỳ rút ${money(c.target)}</b>`}</span>
+    h += `<div class="row"><span>Lãi kỳ này <b class="${c.cycleProfit > 0 ? 'pos' : c.cycleProfit < 0 ? 'neg' : ''}">${signed(c.cycleProfit)}</b></span>
           <span>Ngày lãi ${dots(c.winDays, c.minDays)} <b>${c.winDays}/${c.minDays}</b></span></div>
           <div class="row sub"><span>Funded${c.fundedDays != null ? ` <b>${c.fundedDays}</b> ngày` : ''}</span><span>Lot gợi ý <b>${esc(s.FUNDED_LOT || '')}</b></span></div>`;
   }
@@ -569,15 +631,16 @@ function card(a, c, closed){
   if (!dead){
     if (c.slLeft <= 1) h += `<div class="alert red">⚠ Sát sàn: chỉ còn chịu ${c.slLeft} lệnh SL (sàn ${money(c.floor)})</div>`;
     if (c.ready) h += `<div class="alert green">✓ Đủ điều kiện lên vòng — bấm Quản lý để Pass</div>`;
-    if (c.payReady) h += `<div class="alert green">✓ Đủ ${money(c.target)} và ${c.minDays} ngày lãi — dừng đánh, vào trang 💸 Payout để rút</div>`;
+    if (c.payReady) h += `<div class="alert green">✓ Đủ ${c.minDays} ngày lãi — muốn rút thì vào 💸 Payout, chưa rút thì đánh tiếp</div>`;
     if (a.phase === 'F' && c.sl > a.size * s.GOAT_GUARD / 100)
       h += `<span class="pill red">Goat Guard: SL ${money(c.sl)} > ngưỡng ${money(a.size * s.GOAT_GUARD / 100)}</span> `;
     // Kế hoạch TP: đã đánh hôm nay thì hiện luôn TP cho ngày mai (thua thì TP tự nâng lên)
     if (c.planTP && !a.openOrder){
       const when = c.doneToday ? 'ngày mai' : closed ? 'ngày tới' : c.tradedToday ? 'lệnh tiếp hôm nay' : 'hôm nay';
-      const steps = [c.planTP, ...Array(c.daysLeft - 1).fill(c.planNext)].map(money).join(' → ');
+      const steps = a.phase === 'F' ? `${money(c.planTP)} → ${money(c.planNext)} mỗi ngày tới khi rút`
+                                    : [c.planTP, ...Array(c.daysLeft - 1).fill(c.planNext)].map(money).join(' → ');
       h += `<div class="plan">🎯 TP ${when}: <b class="pos">${money(c.planTP)}</b> · SL <b class="neg">${money(c.sl)}</b>${a.phase === 'F' ? ` · lot ${esc(s.FUNDED_LOT || '')}` : ''}
-            <br><span class="muted">Còn thiếu ${money(c.remain)} · lộ trình ${c.daysLeft} ngày lãi: ${steps}</span></div>`;
+            <br><span class="muted">${a.phase === 'F' ? `Lộ trình: ${steps}` : `Còn thiếu ${money(c.remain)} · lộ trình ${c.daysLeft} ngày lãi: ${steps}`}</span></div>`;
     }
     if (closed) h += `<span class="pill grey">Cuối tuần — thị trường đóng</span>`;
     else if (!c.tradedToday) h += `<span class="pill yellow">Chưa đánh hôm nay${c.maxTrades > 1 ? ` · tối đa ${c.maxTrades} lệnh` : ''}</span>`;
@@ -689,6 +752,125 @@ function groupRows(groups){
     return `<tr><td>${name}</td><td>${st.n}</td><td>${st.n ? pct(st.winRate) : '—'}</td><td>${st.n ? fx(st.rr) : '—'}</td><td class="${st.net > 0 ? 'pos' : st.net < 0 ? 'neg' : ''}">${st.n ? signed(st.net) : '—'}</td></tr>`;
   }).join('');
 }
+// ---------- Chấm điểm kỷ luật (biểu đồ mạng nhện) ----------
+const DISC_AXES = [
+  ['sl',  'Cắt lỗ đúng SL'],
+  ['tp',  'Chốt lời đúng TP'],
+  ['cnt', 'Đúng số lệnh/ngày'],
+  ['dir', 'Chống đánh 1 chiều'],
+  ['dd',  'Giữ lỗ ngày ≤ giới hạn']
+];
+const PHASE_SERIES = [['P1', 'Vòng 1', 'var(--s1)'], ['P2', 'Vòng 2', 'var(--s2)'], ['F', 'Funded', 'var(--s3)']];
+// TP kế hoạch ngay trước khi vào lệnh r: tính lại như app lúc đó (chỉ dùng các lệnh và payout có trước lệnh này)
+function planTPBefore(r){
+  const a = accById(r.accountId); if (!a) return 0;
+  const R = data.results, P = data.payouts;
+  try {
+    data.results = R.filter(x => x.createdAt < r.createdAt);
+    data.payouts = P.filter(x => (x.requestDate || '') < r.tradingDay);
+    return compute(a.phase === r.phase ? a : { ...a, phase:r.phase }, r.tradingDay).planTP;
+  } finally { data.results = R; data.payouts = P; }
+}
+function disciplineStats(list){
+  const s = S(), tol = Math.max(0, +s.DISCIPLINE_TOL || 0);
+  const trades = list.filter(r => r.kind !== 'adjust' && r.kind !== 'breach' && accById(r.accountId))
+                     .sort((x, y) => x.createdAt - y.createdAt);
+  const m = {}; DISC_AXES.forEach(([k]) => m[k] = { ok:0, n:0 });
+  const bad = [], gross = r => Math.abs(+(r.gross ?? r.pnl) || 0);
+  const note = (r, k, txt) => bad.push({ r, k, txt });
+  for (const r of trades){
+    const a = accById(r.accountId), g = gross(r), sg = +(r.gross ?? r.pnl) || 0;
+    if (sg < 0){                                                         // lệnh thua: lỗ có đúng SL không
+      const sl = slFor({ phase:r.phase }); m.sl.n++;
+      if (Math.abs(g - sl) <= tol) m.sl.ok++;
+      else note(r, 'sl', g > sl ? `lỗ ${money(g)}, vượt SL ${money(sl)} (+${money(g - sl)})` : `cắt sớm ${money(g)}, SL ${money(sl)}`);
+    } else if (sg > 0){                                                  // lệnh thắng: chốt có đúng TP kế hoạch không
+      const tp = planTPBefore(r);
+      if (tp > 0){
+        m.tp.n++;
+        if (Math.abs(g - tp) <= tol) m.tp.ok++;
+        else note(r, 'tp', g < tp ? `chốt ${money(g)}, sớm hơn TP ${money(tp)}` : `chốt ${money(g)}, xa hơn TP ${money(tp)}`);
+      }
+    }
+  }
+  // Theo từng tài khoản-ngày: số lệnh, thắng rồi còn đánh, lỗ ngày, hướng lệnh
+  const days = {};
+  trades.forEach(r => (days[r.accountId + '|' + r.phase + '|' + r.tradingDay] = days[r.accountId + '|' + r.phase + '|' + r.tradingDay] || []).push(r));
+  for (const list of Object.values(days)){
+    const r0 = list[0], a = accById(r0.accountId), size = +a.size, maxT = maxTradesFor({ phase:r0.phase });
+    const winLine = r2(size * s.DAY_WIN / 100);
+    let cum = 0, afterWin = false;
+    list.forEach((r, i) => { if (i > 0 && cum >= winLine) afterWin = true; cum += +r.pnl; });
+    m.cnt.n++;
+    if (list.length <= maxT && !afterWin) m.cnt.ok++;
+    else note(r0, 'cnt', afterWin ? `đã thắng ${money(winLine)}+ vẫn đánh tiếp (${list.length} lệnh)` : `${list.length} lệnh, tối đa ${maxT}`);
+    const lim = r2(size * s.DAILY_DD / 100); m.dd.n++;
+    if (-r2(cum) <= lim) m.dd.ok++; else note(r0, 'dd', `lỗ ngày ${money(-cum)}, giới hạn ${money(lim)}`);
+    if (r0.dir){
+      const st = dirState(a, r0.tradingDay); m.dir.n++;
+      if (st.level === 2 && r0.dir === st.dir) note(r0, 'dir', `${DIR_NAME[r0.dir]} sau ${st.streak} ngày ${DIR_NAME[st.dir]} liền`);
+      else m.dir.ok++;
+    }
+  }
+  const score = {}; DISC_AXES.forEach(([k]) => score[k] = m[k].n ? Math.round(m[k].ok / m[k].n * 100) : null);
+  const vals = Object.values(score).filter(v => v !== null);
+  return { m, score, total: vals.length ? Math.round(vals.reduce((t, v) => t + v, 0) / vals.length) : null, bad, n:trades.length };
+}
+function radarSvg(series){
+  const W = 520, H = 390, cx = W / 2, cy = 205, R = 128, N = DISC_AXES.length;
+  const ang = i => -Math.PI / 2 + i * 2 * Math.PI / N;
+  const pt = (i, v) => [cx + Math.cos(ang(i)) * R * v / 100, cy + Math.sin(ang(i)) * R * v / 100];
+  let h = `<svg class="radar" viewBox="0 0 ${W} ${H}" role="img" aria-label="Biểu đồ mạng nhện điểm kỷ luật">`;
+  for (const lv of [20, 40, 60, 80, 100])
+    h += `<polygon points="${DISC_AXES.map((_, i) => pt(i, lv).map(x => x.toFixed(1)).join(',')).join(' ')}" fill="none" stroke="var(--line)" stroke-width="1"/>`;
+  DISC_AXES.forEach(([, name], i) => {
+    const [x, y] = pt(i, 100), [lx, ly] = pt(i, 114);
+    const anchor = Math.abs(lx - cx) < 4 ? 'middle' : lx > cx ? 'start' : 'end';
+    // Tên trục xuống 2 dòng cho vừa màn hình điện thoại
+    const words = name.split(' '), cut = Math.ceil(words.length / 2), lines = [words.slice(0, cut).join(' '), words.slice(cut).join(' ')];
+    const y0 = i === 0 ? ly - 20 : ly > cy ? ly + 8 : ly - 6;
+    h += `<line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--line)" stroke-width="1"/>
+          <text class="ax" x="${lx.toFixed(1)}" y="${y0.toFixed(1)}" text-anchor="${anchor}">${lines.map((t, j) => `<tspan x="${lx.toFixed(1)}" dy="${j ? 17 : 0}">${t}</tspan>`).join('')}</text>`;
+  });
+  for (const lv of [50, 100]) h += `<text class="tk" x="${cx - 7}" y="${(cy - R * lv / 100 + 4).toFixed(1)}" text-anchor="end">${lv}</text>`;
+  for (const sr of series){
+    const P = DISC_AXES.map(([k], i) => pt(i, sr.d.score[k] ?? 0));
+    h += `<polygon points="${P.map(p => p.map(x => x.toFixed(1)).join(',')).join(' ')}" fill="${sr.color}" fill-opacity=".10" stroke="${sr.color}" stroke-width="2" stroke-linejoin="round"/>`;
+  }
+  for (const sr of series) DISC_AXES.forEach(([k, name], i) => {
+    const [x, y] = pt(i, sr.d.score[k] ?? 0), mm = sr.d.m[k];
+    const tip = `${sr.name} · ${name}: ${sr.d.score[k] ?? '—'}${mm.n ? ` (${mm.ok}/${mm.n} đúng)` : ' (chưa có dữ liệu)'}`;
+    h += `<circle class="pt" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5" fill="${sr.d.score[k] === null ? 'var(--card)' : sr.color}" ${sr.d.score[k] === null ? `stroke="${sr.color}"` : ''}/>
+          <circle class="hit" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="14" data-tip="${esc(tip)}"/>`;
+  });
+  return h + `</svg>`;
+}
+function disciplineSection(trades){
+  const series = PHASE_SERIES.map(([ph, name, color]) => ({ ph, name, color, d: disciplineStats(trades.filter(r => r.phase === ph)) }))
+                             .filter(sr => sr.d.n);
+  if (!series.length) return '';
+  const all = series.length > 1 ? disciplineStats(trades) : series[0].d;
+  const cls = v => v === null ? 'muted' : v >= 90 ? 'pos' : v >= 70 ? '' : 'neg';
+  const SHORT = { sl:'SL', tp:'TP', cnt:'Số lệnh', dir:'Hướng', dd:'Lỗ ngày' };
+  let h = `<section class="st-card disc"><div class="disc-hd"><h2>Kỷ luật</h2>
+      <span class="disc-score ${cls(all.total)}">${all.total === null ? '—' : all.total}<small>/100</small></span></div>
+    ${series.length > 1 ? `<div class="rlegend">${series.map(sr => `<span><i style="background:${sr.color}"></i>${sr.name}</span>`).join('')}</div>` : ''}
+    ${radarSvg(series)}`;
+  const bad = all.bad.slice().sort((x, y) => y.r.tradingDay.localeCompare(x.r.tradingDay) || y.r.createdAt - x.r.createdAt).slice(0, 10);
+  if (bad.length) h += `<details class="disc-bad"><summary>${all.bad.length} lỗi${all.bad.length > 10 ? ' · 10 gần nhất' : ''}</summary>${bad.map(b =>
+      `<div>${fmtDay(b.r.tradingDay).replace(/^\S+ /, '')} · ${esc(((accById(b.r.accountId) || {}).label || '').replace(/^GFT\s*/, ''))} · <b>${SHORT[b.k]}</b> ${esc(b.txt)}</div>`).join('')}</details>`;
+  return h + `</section>`;
+}
+// Tooltip khi rê/chạm vào điểm trên biểu đồ mạng nhện
+(() => {
+  let tip = null;
+  const show = (el, x, y) => { if (!tip){ tip = document.createElement('div'); tip.className = 'rtip'; document.body.appendChild(tip); }
+    tip.textContent = el.dataset.tip; tip.style.display = 'block';
+    tip.style.left = Math.min(x + 12, innerWidth - tip.offsetWidth - 8) + 'px'; tip.style.top = (y - tip.offsetHeight - 10) + 'px'; };
+  document.addEventListener('pointerover', e => { const el = e.target.closest && e.target.closest('[data-tip]'); if (el) show(el, e.clientX, e.clientY); });
+  document.addEventListener('pointerout', e => { if (tip && e.target.closest && e.target.closest('[data-tip]')) tip.style.display = 'none'; });
+  document.addEventListener('scroll', () => { if (tip) tip.style.display = 'none'; }, true);
+})();
 function renderStats(){
   const accs = data.accounts;
   const inAcc = r => ui.stAcc === 'all' ? true : ui.stAcc === 'live' ? isLive(accById(r.accountId) || {}) : r.accountId === ui.stAcc;
@@ -716,6 +898,7 @@ function renderStats(){
       ${kpi('Tổng R', (st.totalR >= 0 ? '+' : '') + fx(st.totalR, 1) + ' R', `1R = SL ${money(S().SL)}`, st.totalR >= 0 ? 'pos' : 'neg')}
     </div>
     <div class="wrbar" title="Tỷ lệ thắng"><i style="width:${st.winRate * 100}%"></i></div></section>`;
+    h += disciplineSection(trades);
 
     h += `<section class="st-card eq"><h2>Đường lãi lỗ cộng dồn (Equity curve)</h2>${equitySvg(st.curve)}
       <div class="note">Sụt giảm lớn nhất từ đỉnh (Max drawdown): <b class="neg">${money(st.mdd)}</b></div></section>`;
@@ -797,6 +980,7 @@ function renderPayout(){
     ${kpi('Đang chờ', money(sum(pending)), `${pending.length} lần`, pending.length ? '' : 'muted')}
     ${kpi('Lời/lỗ sau vốn', signed(sum(paid) - cost), `vốn đã bỏ ra ${money(cost)}`, sum(paid) - cost >= 0 ? 'pos' : 'neg')}
   </div></section>`;
+  h += debtSection();
 
   // Tài khoản Funded: khi nào rút được, rút được bao nhiêu
   h += `<section class="st-card"><h2>Tài khoản Funded</h2>`;
@@ -847,6 +1031,8 @@ function renderPayout(){
     h += `<div class="pay-row"><div>
         <b>${a ? esc(a.label) : 'Tài khoản đã xoá'}</b> · ${fmtDay(p.requestDate)}<br>
         Rút <b>${money(p.amount)}</b> · nhận <b class="pos">${money(p.received ?? p.amount)}</b><br>
+        <span class="muted">Trả thầy <b>${money(+p.repay || 0)}</b> · mình giữ <b>${money(r2((+(p.received ?? p.amount) || 0) - (+p.repay || 0)))}</b></span>
+        <button class="btn sm" style="margin-left:6px" data-action="repay-edit" data-id="${p.id}">Sửa trả thầy</button><br>
         ${p.status === 'paid' ? `<span class="pill green">Đã về${p.paidDate ? ' ' + fmtDay(p.paidDate) : ''}</span>`
           : `<span class="pill ${late ? 'red' : 'yellow'}">Đang chờ ${waited} ngày làm việc · hạn ${fmtDay(due)}</span>
              ${late ? `<div class="alert red">⚠ GFT trễ quá ${lim} ngày làm việc — đủ điều kiện nhận thêm $1,000, nên liên hệ support</div>` : ''}`}
@@ -857,15 +1043,85 @@ function renderPayout(){
   h += `<div class="foot"><button class="btn primary" data-action="pay-new">+ Ghi payout</button></div>`;
   document.getElementById('app').innerHTML = h;
 }
+function repayHint(d){
+  if (!d.borrowed) return 'Chưa có tài khoản nào mượn tiền thầy.';
+  const left = Math.max(0, r2(d.remain - d.planned));
+  return left > 0 ? `Gợi ý ${teacherShare()}% số thực nhận, tối đa bằng dư nợ còn ${money(left)}${d.planned ? ` (đã trừ ${money(d.planned)} hẹn trả ở payout đang chờ)` : ''}. Muốn trả nhiều hơn thì sửa số này.`
+                  : 'Đã hết nợ thầy → lần này để 0, payout về mình 100%.';
+}
+function debtSection(){
+  const d = debtInfo();
+  const nThay = data.accounts.filter(a => !isSelf(a) && +a.cost > 0).length, nTu = data.accounts.filter(a => isSelf(a) && +a.cost > 0).length;
+  let h = `<section class="st-card"><h2>Nợ thầy</h2><div class="kpis">
+    ${kpi('Tổng mượn thầy', money(d.borrowed), `${nThay} tài khoản mượn tiền`)}
+    ${kpi('Đã trả thầy', money(d.repaid), d.manual ? `từ payout ${money(d.repaidPay)} · trả thêm ${money(d.manual)}` : 'từ payout', 'pos')}
+    ${kpi('Dư nợ cuối', d.remain ? money(d.remain) : 'Hết nợ', d.planned ? `đã hẹn trả ${money(d.planned)} ở payout đang chờ` : (d.over ? `trả dư ${money(d.over)}` : ''), d.remain ? 'neg' : 'pos')}
+  </div>
+  <div class="wrbar" style="background:var(--red-bg)"><i style="display:block;height:100%;width:${(d.pct * 100).toFixed(1)}%;background:var(--green)"></i></div>
+  <div class="note">Đã trả ${(d.pct * 100).toFixed(0)}% nợ. Mỗi lần payout về trả thầy ${teacherShare()}% cho tới khi hết nợ, sau đó payout về mình 100%.</div>
+  <div class="kpis" style="margin-top:12px">
+    ${kpi('Payout đã về', money(d.received), 'thực nhận, sau phí')}
+    ${kpi('Mình giữ', money(d.kept), 'payout − phần trả thầy', 'pos')}
+    ${kpi('Lợi nhuận ròng', signed(d.profit), `payout − vốn mượn ${money(d.borrowed)} − vốn tự mua ${money(d.selfCost)}${nTu ? ` (${nTu} tk)` : ''}`, d.profit >= 0 ? 'pos' : 'neg')}
+  </div>
+  <div class="two" style="margin-top:12px;align-items:end">
+    <div class="field" style="margin:0"><label for="t-share">% payout trả thầy mỗi lần</label>
+      <input id="t-share" type="number" inputmode="decimal" min="0" max="100" step="1" value="${teacherShare()}"></div>
+    <button class="btn" data-action="repay-new">+ Trả thầy thêm (tiền túi)</button>
+  </div>`;
+  // Lịch sử trả thầy: từ payout đã về + trả thêm
+  const rows = [
+    ...data.payouts.filter(p => +p.repay > 0).map(p => ({ date:p.paidDate || p.requestDate, amt:+p.repay, txt:`Từ payout ${(accById(p.accountId) || {}).label || ''}${p.status === 'paid' ? '' : ' (đang chờ về)'}`, pending:p.status !== 'paid' })),
+    ...(data.repays || []).map(x => ({ date:x.date, amt:+x.amount, txt:'Trả thêm' + (x.note ? ' · ' + x.note : ''), id:x.id }))
+  ].sort((x, y) => (y.date || '').localeCompare(x.date || ''));
+  if (rows.length){
+    h += `<h3 style="margin-top:14px">Lịch sử trả thầy</h3><div class="list">${rows.map(x => `<div class="li"><span>${fmtDay(x.date)} · ${esc(x.txt)} · <b class="${x.pending ? 'muted' : 'pos'}">${money(x.amt)}</b></span>
+      ${x.id ? `<button class="btn sm danger" data-action="repay-del" data-id="${x.id}" data-confirm>Xoá</button>` : ''}</div>`).join('')}</div>`;
+  }
+  return h + `</section>`;
+}
+// Trả thầy thêm bằng tiền túi (ngoài payout)
+function openRepayForm(){
+  const d = debtInfo();
+  openSheet(sheetHead('Trả thầy thêm') + `
+    <p class="hint">Dư nợ hiện tại: <b>${money(d.remain)}</b>. Ghi khoản trả thầy ngoài payout (chuyển khoản, tiền mặt…).</p>
+    <div class="two"><div class="field"><label for="m-amt">Số tiền ($)</label><input id="m-amt" type="number" inputmode="decimal" min="0" step="0.01" value="${d.remain || ''}"></div>
+      <div class="field"><label for="m-date">Ngày trả</label><input id="m-date" type="date" value="${localDate(now())}"></div></div>
+    <div class="field"><label for="m-note">Ghi chú</label><input id="m-note" maxlength="60" placeholder="Ví dụ: chuyển khoản"></div>
+    <div class="err" id="m-err"></div><button class="btn primary" data-action="repay-save">Lưu</button>`);
+}
+function saveRepay(){
+  const g = id => document.getElementById(id), amount = r2(g('m-amt').value);
+  if (!(amount > 0)){ g('m-err').textContent = 'Nhập số tiền.'; return; }
+  data.repays.push({ id:uid(), amount, date:g('m-date').value || localDate(now()), note:g('m-note').value.trim(), createdAt:Date.now() });
+  closeSheet(); save(); toast(`Đã ghi trả thầy ${money(amount)} · dư nợ còn ${money(debtInfo().remain)}`);
+}
+// Sửa số trả thầy của 1 payout đã ghi (vd payout cũ chưa ghi, hoặc muốn trả nhiều hơn)
+function openRepayEdit(id){
+  const p = data.payouts.find(x => x.id === id); if (!p) return;
+  const recv = +(p.received ?? p.amount) || 0, d = debtInfo(p.id), sug = suggestRepay(recv, p.id);
+  ui.repayEdit = id;
+  openSheet(sheetHead('Trả thầy từ payout này') + `
+    <p class="hint">${esc((accById(p.accountId) || {}).label || '')} · ${fmtDay(p.requestDate)} · thực nhận <b>${money(recv)}</b></p>
+    <div class="field"><label for="e-repay">Trả thầy ($)</label><input id="e-repay" type="number" inputmode="decimal" min="0" step="0.01" value="${+p.repay || 0}">
+      <div class="hint">${repayHint(d)} Gợi ý: <b>${money(sug)}</b></div></div>
+    <div class="err" id="e-err"></div><button class="btn primary" data-action="repay-edit-save">Lưu</button>`);
+}
+function saveRepayEdit(){
+  const p = data.payouts.find(x => x.id === ui.repayEdit); if (!p) return;
+  const v = r2(document.getElementById('e-repay').value), recv = +(p.received ?? p.amount) || 0;
+  if (v < 0 || v > recv){ document.getElementById('e-err').textContent = 'Số trả thầy phải từ 0 đến số thực nhận.'; return; }
+  p.repay = v; closeSheet(); save(); toast(`Đã sửa: trả thầy ${money(v)} · dư nợ còn ${money(debtInfo().remain)}`);
+}
 function openPayoutForm(accId){
   const funded = data.accounts.filter(a => a.phase === 'F' && a.status !== 'passed');
   if (!funded.length){ toast('Chưa có tài khoản Funded nào để ghi payout.'); return; }
-  ui.pay = { accId: accId || funded[0].id, amount:'', received:'', date:localDate(now()), status:'pending', recvTouched:false };
+  ui.pay = { accId: accId || funded[0].id, amount:'', received:'', date:localDate(now()), status:'pending', recvTouched:false, repay:'', repayTouched:false };
   renderPayForm();
 }
 function keepPayInputs(){
   const g = id => document.getElementById(id); if (!g('p-amt')) return;
-  ui.pay.amount = g('p-amt').value; ui.pay.received = g('p-recv').value; ui.pay.date = g('p-date').value;
+  ui.pay.amount = g('p-amt').value; ui.pay.received = g('p-recv').value; ui.pay.date = g('p-date').value; ui.pay.repay = g('p-repay').value;
 }
 function renderPayForm(){
   const r = ui.pay, funded = data.accounts.filter(a => a.phase === 'F' && a.status !== 'passed'), a = accById(r.accId), pi = payInfo(a);
@@ -876,6 +1132,10 @@ function renderPayForm(){
       <div class="field"><label for="p-amt">Số tiền rút ($)</label><input id="p-amt" type="number" inputmode="decimal" min="0" step="0.01" value="${esc(r.amount)}" placeholder="${pi.can ? r2(pi.can) : ''}"></div>
       <div class="field"><label for="p-recv">Thực nhận ($)</label><input id="p-recv" type="number" inputmode="decimal" min="0" step="0.01" value="${esc(r.received)}"></div>
     </div>`;
+  const d = debtInfo(), sug = suggestRepay(r.received || payNet(a, +r.amount || 0));
+  h += `<div class="field"><label for="p-repay">Trả thầy từ lần này ($)</label>
+        <input id="p-repay" type="number" inputmode="decimal" min="0" step="0.01" value="${esc(r.repayTouched ? r.repay : (sug || ''))}" placeholder="0">
+        <div class="hint" id="p-repay-hint">${repayHint(d)}</div></div>`;
   h += `<div class="field"><label for="p-date">Ngày yêu cầu rút</label><input id="p-date" type="date" value="${esc(r.date)}"></div>`;
   h += `<div class="field"><div class="lbl">Trạng thái</div><div class="seg">
       <button class="${r.status === 'pending' ? 'on r' : ''}" style="${r.status === 'pending' ? 'background:var(--yellow);border-color:var(--yellow);color:#111' : ''}" data-action="pay-st" data-v="pending">Đang chờ</button>
@@ -889,10 +1149,12 @@ function savePayout(){
   const r = ui.pay, amount = r2(r.amount), received = r.received === '' ? payNet(accById(r.accId), amount) : r2(r.received);
   if (!(amount > 0)){ document.getElementById('p-err').textContent = 'Nhập số tiền rút.'; return; }
   if (!r.date){ document.getElementById('p-err').textContent = 'Chọn ngày yêu cầu rút.'; return; }
-  data.payouts.push({ id:uid(), accountId:r.accId, amount, received, requestDate:r.date, status:r.status,
+  const repay = r.repay === '' ? 0 : r2(r.repay);
+  if (repay < 0 || repay > received){ document.getElementById('p-err').textContent = 'Số trả thầy phải từ 0 đến số thực nhận.'; return; }
+  data.payouts.push({ id:uid(), accountId:r.accId, amount, received, repay, requestDate:r.date, status:r.status,
                       paidDate: r.status === 'paid' ? r.date : '', createdAt:Date.now() });
   closeSheet(); save();
-  toast(`Đã ghi payout ${money(received)}`);
+  toast(`Đã ghi payout ${money(received)}${repay ? ` · trả thầy ${money(repay)}, mình giữ ${money(r2(received - repay))}` : ''}`);
 }
 
 // ---------- Lưu lên mây (Supabase) + đăng nhập bằng mã cá nhân ----------
@@ -1240,7 +1502,9 @@ function statusBlock(a){
           <div class="err" id="f-pass-err"></div>
           <button class="btn primary" style="background:var(--green)" data-action="acc-pass" data-id="${a.id}" data-confirm>✓ Pass → tạo tài khoản ${NEXT_NAME[a.phase]} mới${c.ready ? '' : ' (chưa đủ điều kiện)'}</button>`;
   }
+  const bl = r2(c.balance - c.floor);
   h += `<div style="height:10px"></div>
+        <div class="hint">${bl > 0 ? `Bấm Cháy sẽ tự ghi <b class="neg">1 lệnh thua ${signed(-bl)}</b> (số dư ${money(c.balance)} → sàn ${money(c.floor)}).` : `Số dư đã ở sàn ${money(c.floor)}, không ghi thêm lệnh.`}</div>
         <button class="btn danger" data-action="acc-breach" data-id="${a.id}" data-confirm>🔥 Cháy — kết thúc tài khoản này</button>`;
   return h;
 }
@@ -1255,7 +1519,7 @@ function passAccount(id){
   const nx = { id:uid(), label:a.label, loginId:nid, login4:last4(nid), size:a.size,
                cost:0,                       // tiền mua đã tính ở tài khoản Vòng 1, không cộng lại
                purchaseDate:a.purchaseDate, order:a.order, phase:to, status:'active',
-               fundedDate: to === 'F' ? today : '', goatGuardHits:0, prevId:a.id, batchNo:a.batchNo || 0 };
+               fundedDate: to === 'F' ? today : '', goatGuardHits:0, prevId:a.id, batchNo:a.batchNo || 0, src:a.src || 'thay' };
   data.accounts.push(nx);
   Object.assign(a, { status:'passed', passedDate:today, nextId:nx.id }); delete a.openOrder;
   save(); closeSheet();
@@ -1271,10 +1535,26 @@ function unpassAccount(id){
 }
 function setBreached(id, on){
   const a = accById(id); if (!a) return;
+  let note = '';
+  if (on){
+    // Cháy: coi như lệnh cuối thua hết phần còn lại tới sàn Max drawdown (vd 4.650 - 4.500 = thua 150)
+    const day = tradingDayAt(now()), c = compute(a, day), loss = r2(c.balance - c.floor);
+    if (loss > 0){
+      const last = data.results.filter(r => r.accountId === a.id && r.kind !== 'adjust' && r.tradingDay === day && r.dir).sort((x, y) => y.createdAt - x.createdAt)[0];
+      const dir = a.openOrder ? ORDER_TYPES[a.openOrder.type].dir : last ? last.dir : '';
+      data.results.push({ id:uid(), accountId:a.id, phase:a.phase, tradingDay:day, dir, pnl:-loss, gross:-loss, fee:0, kind:'breach', createdAt:Date.now() });
+      note = ` · ghi lệnh thua ${signed(-loss)}`;
+    }
+  } else {
+    // Khôi phục: bỏ lệnh thua tự ghi lúc bấm Cháy
+    const n = data.results.length;
+    data.results = data.results.filter(r => !(r.accountId === a.id && r.phase === a.phase && r.kind === 'breach'));
+    if (data.results.length < n) note = ' · đã xoá lệnh thua lúc cháy';
+  }
   a.status = on ? 'breached' : 'active'; if (on) delete a.openOrder;
   a.breachedDate = on ? localDate(now()) : '';
   save(); closeSheet();
-  toast(on ? `${a.label} đã chuyển vào mục Cháy` : `Đã khôi phục ${a.label}`);
+  toast((on ? `${a.label} đã chuyển vào mục Cháy` : `Đã khôi phục ${a.label}`) + note);
 }
 // Sau khi lưu mà số dư chạm/thủng sàn: hỏi đánh dấu cháy luôn
 function askBreach(a, c){
@@ -1289,7 +1569,7 @@ function askBreach(a, c){
 // ---------- Thêm / sửa tài khoản ----------
 function openAccountForm(id){
   const a = id ? accById(id) : null;
-  ui.form = { id };
+  ui.form = { id, src: a && isSelf(a) ? 'tu' : 'thay' };
   let h = sheetHead(a ? 'Quản lý tài khoản' : 'Thêm tài khoản');
   if (a){
     h += statusBlock(a);
@@ -1303,6 +1583,10 @@ function openAccountForm(id){
         <div class="field"><label for="f-order">Thứ tự đánh</label><input id="f-order" type="number" inputmode="numeric" min="1" value="${esc(a.order)}"></div>
       </div>
       <div class="field"><label for="f-pdate">Ngày mua</label><input id="f-pdate" type="date" value="${esc(a.purchaseDate)}"></div>
+      ${`<div class="field"><div class="lbl">Tiền mua tài khoản</div><div class="seg">
+          <button class="${ui.form.src === 'tu' ? '' : 'on'}" data-action="f-src" data-v="thay">Mượn thầy (tính nợ)</button>
+          <button class="${ui.form.src === 'tu' ? 'on' : ''}" data-action="f-src" data-v="tu">Tự mua</button></div>
+          <div class="hint">Mượn thầy: tiền mua cộng vào nợ, trả dần từ payout. Tự mua: không tính nợ.</div></div>`}
       <div class="err" id="f-err"></div><button class="btn primary" data-action="acc-save">Lưu thay đổi</button>`;
     // Sửa tổng tiền cả lô (các tài khoản mua cùng lúc), app chia đều lại
     const lot = lotAccounts(a);
@@ -1316,7 +1600,7 @@ function openAccountForm(id){
     }
     const recent = data.results.filter(r => r.accountId === a.id).sort((x, y) => y.createdAt - x.createdAt).slice(0, 15);
     h += `<h3>15 kết quả gần nhất</h3>`;
-    h += recent.length ? `<div class="list">${recent.map(r => `<div class="li"><span>${fmtDay(r.tradingDay)} · ${PHASES[r.phase]} · ${r.kind === 'adjust' ? 'Đối chiếu' : (r.dir === 'L' ? 'Buy' : 'Sell')} ·
+    h += recent.length ? `<div class="list">${recent.map(r => `<div class="li"><span>${fmtDay(r.tradingDay)} · ${PHASES[r.phase]} · ${r.kind === 'adjust' ? 'Đối chiếu' : r.kind === 'breach' ? 'Cháy' + (r.dir ? (r.dir === 'L' ? ' (Buy)' : ' (Sell)') : '') : (r.dir === 'L' ? 'Buy' : 'Sell')} ·
            <b class="${r.pnl > 0 ? 'pos' : 'neg'}">${signed(r.pnl)}</b></span>
            <button class="btn sm danger" data-action="res-del" data-id="${r.id}" data-confirm>Xoá</button></div>`).join('')}</div>`
       : `<div class="hint">Chưa có kết quả nào.</div>`;
@@ -1331,6 +1615,10 @@ function openAccountForm(id){
         <div class="field"><label for="f-cost" id="f-cost-lbl">Số tiền đã bỏ ra cho lô này ($)</label>
           <input id="f-cost" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Nhập số tiền thật đã trả, ví dụ 59">
           <div class="hint" id="f-cost-hint"></div></div>
+        ${`<div class="field"><div class="lbl">Tiền mua tài khoản</div><div class="seg">
+          <button class="${ui.form.src === 'tu' ? '' : 'on'}" data-action="f-src" data-v="thay">Mượn thầy (tính nợ)</button>
+          <button class="${ui.form.src === 'tu' ? 'on' : ''}" data-action="f-src" data-v="tu">Tự mua</button></div>
+          <div class="hint">Mượn thầy: tiền mua cộng vào nợ, trả dần từ payout. Tự mua: không tính nợ.</div></div>`}
         <details class="more"><summary>Tuỳ chọn khác (size, vòng, ngày mua, tên)</summary>
           <div class="two">
             <div class="field"><label for="f-size">Size</label>
@@ -1417,7 +1705,9 @@ function saveAccount(){
               : (loginId && loginId.length < 4) ? 'ID phải có ít nhất 4 chữ số (hoặc để trống).'
               : (loginId && data.accounts.some(x => x.id !== f.id && x.loginId === loginId)) ? 'ID này đã có ở tài khoản khác.' : '';
     if (err){ g('f-err').textContent = err; return; }
-    Object.assign(accById(f.id), { label, loginId, login4:last4(loginId), cost, purchaseDate, order });
+    Object.assign(accById(f.id), { label, loginId, login4:last4(loginId), cost, purchaseDate, order, src:f.src });
+    // Tài khoản vòng sau (tạo khi pass) theo cùng nguồn tiền
+    for (let x = accById(accById(f.id).nextId); x; x = accById(x.nextId)) x.src = f.src;
     toast(`Đã lưu ${label}`);
   } else {
     const raw = g('f-login').value.trim();
@@ -1433,7 +1723,7 @@ function saveAccount(){
       : Math.max(1, parseInt(g('f-order').value, 10) || 1);
     for (const p of list){
       data.accounts.push({ id:uid(), label:p.label, loginId:p.loginId, login4:last4(p.loginId), size, cost:shares.shift(), purchaseDate,
-                           order:order++, phase, status:'active', fundedDate, goatGuardHits:0, batchNo });
+                           order:order++, phase, status:'active', fundedDate, goatGuardHits:0, batchNo, src:f.src });
     }
     toast(list.length > 1 ? `Đã thêm ${list.length} tài khoản` : `Đã thêm ${list[0].label}`);
   }
@@ -1487,6 +1777,12 @@ document.addEventListener('click', e => {
     case 'ord-close': { const aid = ui.ord.id; closeSheet(); openRecord(aid); break; }
     case 'pay-new': openPayoutForm(id || ''); break;
     case 'pay-save': savePayout(); break;
+    case 'repay-new': openRepayForm(); break;
+    case 'repay-save': saveRepay(); break;
+    case 'repay-del': data.repays = data.repays.filter(x => x.id !== id); save(); toast('Đã xoá khoản trả thầy'); break;
+    case 'repay-edit': openRepayEdit(id); break;
+    case 'repay-edit-save': saveRepayEdit(); break;
+    case 'f-src': ui.form.src = v; document.querySelectorAll('[data-action="f-src"]').forEach(b => b.classList.toggle('on', b.dataset.v === v)); break;
     case 'pay-paid': { const pp = data.payouts.find(x => x.id === id); if (pp){ pp.status = 'paid'; pp.paidDate = localDate(now()); save(); toast(`Đã đánh dấu payout ${money(pp.received ?? pp.amount)} đã về`); } break; }
     case 'pay-del': data.payouts = data.payouts.filter(x => x.id !== id); save(); toast('Đã xoá payout'); break;
     case 'pay-month': ui.payMonth = shiftMonth(ui.payMonth || localDate(now()).slice(0, 7), +v); render(); break;
@@ -1531,6 +1827,11 @@ document.addEventListener('input', e => {
   if (ui.rec && t.id === 'r-fee'){ ui.rec.fee = t.value; updateRecord(); }
   if (ui.pay && t.id === 'p-amt' && !ui.pay.recvTouched){ const rv = document.getElementById('p-recv'); rv.value = t.value ? payNet(accById(document.getElementById('p-acc').value), +t.value) : ''; }
   if (ui.pay && t.id === 'p-recv') ui.pay.recvTouched = true;
+  if (ui.pay && t.id === 'p-repay') ui.pay.repayTouched = true;
+  if (ui.pay && (t.id === 'p-amt' || t.id === 'p-recv') && !ui.pay.repayTouched){
+    const rv = +document.getElementById('p-recv').value || 0, s = suggestRepay(rv);
+    document.getElementById('p-repay').value = s || '';
+  }
   if (ui.form){
     if (t.id === 'f-login' || t.id === 'f-label') updateFormHints();
     if (t.id === 'f-cost') updateFormHints();
@@ -1547,6 +1848,7 @@ document.addEventListener('change', e => {
   }
   if (ui.form && t.id === 'f-size'){ document.getElementById('f-label').placeholder = autoLabel(+t.value, 0); updateFormHints(); }
   if (ui.pay && t.id === 'p-acc'){ keepPayInputs(); ui.pay.accId = t.value; renderPayForm(); }
+  if (t.id === 't-share'){ data.settings.TEACHER_SHARE = Math.min(100, Math.max(0, +t.value || 0)); save(); toast(`Mỗi lần payout trả thầy ${teacherShare()}%`); }
   if (ui.form && t.id === 'f-phase') document.getElementById('f-fdate-wrap').hidden = t.value !== 'F';
 });
 document.addEventListener('keydown', e => {
