@@ -81,7 +81,7 @@ function createApp() {
   dayLimit,
   maxTradesFor,
   slFor,
-  calcStats,
+  calcStats, disciplineStats,
   payInfo,
   payNet,
   paySplit,
@@ -177,7 +177,7 @@ test('slFor, maxTradesFor, dayLimit — ranh giới 0,5% và giới hạn ngày'
 
   assert.equal(gft.slFor(p1), 150);
   assert.equal(gft.slFor(p2), 150);
-  assert.equal(gft.slFor(f), 80);
+  assert.equal(gft.slFor(f), 75);
 
   assert.equal(gft.maxTradesFor(p1), 1);
   assert.equal(gft.maxTradesFor(p2), 1);
@@ -376,30 +376,30 @@ test('compute — Funded NEW_RULE_DATE, buffer % SL, ngày giao dịch trùng ng
   assert.equal(gft.compute(fNoDate, '2026-08-15').minDays, 3);
   assert.equal(gft.compute(fNew, '2026-08-15').fundedDays, 14);
 
-  // Funded buffer = 240 chia hết cho SL = 80 -> slLeft = 2; buffer = 241 -> slLeft = 3
-  gft.data.results.push({ id: 'l1', accountId: 'fn', phase: 'F', tradingDay: '2026-08-03', dir: 'L', pnl: -260, kind: 'trade', createdAt: 1 });
+  // Funded buffer = 225 chia hết cho SL = 75 -> slLeft = 2; buffer = 226 -> slLeft = 3
+  gft.data.results.push({ id: 'l1', accountId: 'fn', phase: 'F', tradingDay: '2026-08-03', dir: 'L', pnl: -275, kind: 'trade', createdAt: 1 });
   let cf = gft.compute(fNew, '2026-08-15');
-  assert.equal(cf.buffer, 240);
-  assert.equal(cf.sl, 80);
+  assert.equal(cf.buffer, 225);
+  assert.equal(cf.sl, 75);
   assert.equal(cf.slLeft, 2);
-  gft.data.results[0].pnl = -259;
+  gft.data.results[0].pnl = -274;
   assert.equal(gft.compute(fNew, '2026-08-15').slLeft, 3);
 
-  // Ngày mua 2026-07-24 (minDays = 3): đủ 190 và 3 ngày lãi -> payReady = true
+  // Ngày mua 2026-07-24 (minDays = 3): đủ 3 ngày lãi -> payReady = true; TP = max(35, 100 + 3x35 - 190) = 35
   gft.data.results = [
     { id: 'o1', accountId: 'fo', phase: 'F', tradingDay: '2026-08-03', dir: 'L', pnl: 100, kind: 'trade', createdAt: 1 },
     { id: 'o2', accountId: 'fo', phase: 'F', tradingDay: '2026-08-04', dir: 'S', pnl: 60, kind: 'trade', createdAt: 2 },
     { id: 'o3', accountId: 'fo', phase: 'F', tradingDay: '2026-08-05', dir: 'L', pnl: 30, kind: 'trade', createdAt: 3 },
   ];
   cf = gft.compute(fOld, '2026-08-15');
-  assert.equal(cf.target, 190);
+  assert.equal(cf.target, 0);
   assert.equal(cf.remain, 0);
   assert.equal(cf.winDays, 3);
   assert.equal(cf.ready, false);
   assert.equal(cf.payReady, true);
-  assert.equal(cf.planTP, 0);
+  assert.equal(cf.planTP, 35);
 
-  // Ngày mua đúng NEW_RULE_DATE (minDays = 4): mới 3 ngày lãi -> payReady = false, planTP = 30
+  // Ngày mua đúng NEW_RULE_DATE (minDays = 4): mới 3 ngày lãi -> payReady = false, planTP = 35
   gft.data.results = [
     { id: 'n1', accountId: 'fn', phase: 'F', tradingDay: '2026-08-03', dir: 'L', pnl: 100, kind: 'trade', createdAt: 1 },
     { id: 'n2', accountId: 'fn', phase: 'F', tradingDay: '2026-08-04', dir: 'S', pnl: 60, kind: 'trade', createdAt: 2 },
@@ -410,16 +410,16 @@ test('compute — Funded NEW_RULE_DATE, buffer % SL, ngày giao dịch trùng ng
   assert.equal(cf.minDays, 4);
   assert.equal(cf.payReady, false);
   assert.equal(cf.daysLeft, 1);
-  assert.equal(cf.planNext, 30);
-  assert.equal(cf.planTP, 30);
+  assert.equal(cf.planNext, 35);
+  assert.equal(cf.planTP, 35);
 
-  // Thêm ngày lãi thứ 4 -> payReady = true, planTP = 0
+  // Thêm ngày lãi thứ 4 -> payReady = true, TP = max(35, 100 + 4x35 - 220) = 35
   gft.data.results.push({ id: 'n4', accountId: 'fn', phase: 'F', tradingDay: '2026-08-06', dir: 'S', pnl: 30, kind: 'trade', createdAt: 4 });
   cf = gft.compute(fNew, '2026-08-15');
   assert.equal(cf.winDays, 4);
   assert.equal(cf.remain, 0);
   assert.equal(cf.payReady, true);
-  assert.equal(cf.planTP, 0);
+  assert.equal(cf.planTP, 35);
 
   // Ngày giao dịch trùng ngày rút gần nhất (2026-08-10): KHÔNG được đếm vào winDays của kỳ mới
   gft.data.results = [
@@ -435,7 +435,7 @@ test('compute — Funded NEW_RULE_DATE, buffer % SL, ngày giao dịch trùng ng
   cf = gft.compute(fNew, '2026-08-10');
   assert.equal(cf.balance, 4990);
   assert.equal(cf.profit, -10);
-  assert.equal(cf.remain, 200);
+  assert.equal(cf.remain, 10);
   assert.equal(cf.winDays, 1);
   assert.equal(cf.tradedToday, true);
   assert.equal(cf.todayPnl, 80);
@@ -588,4 +588,36 @@ test('calcStats — chuỗi có lệnh hòa vốn, mdd, và các chỉ số th�
   assert.equal(st.greenDays, 4);
   assert.equal(st.bestDay, 300);
   assert.equal(st.worstDay, -300);
+});
+
+test('compute — Funded thua thì hôm sau TP cộng thêm số đã lỗ', () => {
+  reset();
+  const f = { id: 'f', size: 5000, phase: 'F' };
+  gft.data.accounts.push(f);
+  assert.equal(gft.compute(f, '2026-08-03').planTP, 100);
+  gft.data.results.push(
+    { id: 'a', accountId: 'f', phase: 'F', tradingDay: '2026-08-03', pnl: 100, createdAt: 1 },
+    { id: 'b', accountId: 'f', phase: 'F', tradingDay: '2026-08-04', pnl: -75, createdAt: 2 });
+  assert.equal(gft.compute(f, '2026-08-05').planTP, 110);
+});
+
+test('disciplineStats — lãi từ $150 luôn hợp lệ, dưới $150 phải đúng TP kế hoạch ±$3', () => {
+  // Lệnh đầu Vòng 1 size 5k: TP kế hoạch = 400 - 2x50 = 300
+  const cham = (gross, phase = 'P1') => {
+    reset();
+    gft.data.accounts.push({ id: 'a', size: 5000, phase });
+    gft.data.results.push({ id: 'r', accountId: 'a', phase, tradingDay: '2026-08-03', dir: 'L', gross, pnl: gross - 0.65, createdAt: 1 });
+    const d = gft.disciplineStats(gft.data.results);
+    return [d.m.tp.ok, d.m.tp.n, d.bad.filter((b) => b.k === 'tp').length];
+  };
+  assert.deepEqual(cham(149.99), [0, 1, 1]);
+  assert.deepEqual(cham(150), [1, 1, 0]);
+  assert.deepEqual(cham(220), [1, 1, 0]);
+  assert.deepEqual(cham(500), [1, 1, 0]);
+  // Funded: TP ngày đầu = 100
+  assert.deepEqual(cham(103, 'F'), [1, 1, 0]);
+  assert.deepEqual(cham(104, 'F'), [0, 1, 1]);
+  assert.deepEqual(cham(160, 'F'), [1, 1, 0]);
+  // Lệnh thua không được hưởng quy tắc này
+  assert.deepEqual(cham(-200), [0, 0, 0]);
 });

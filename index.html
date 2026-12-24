@@ -42,6 +42,7 @@ const CONFIG = {
   TEACHER_SHARE: 50,    // Mỗi lần payout về, trả thầy bao nhiêu % để trừ nợ mua quỹ (sửa được ở trang Payout).
                         //   Hết nợ thì 100% payout về mình. Muốn trả nhanh hơn thì sửa số trả thầy ở từng lần payout.
   DISCIPLINE_TOL: 3,    // Chấm kỷ luật: SL/TP lệch trong khoảng ± bao nhiêu $ vẫn tính là đúng kế hoạch
+  DISCIPLINE_TP_OK: 150, // Chấm kỷ luật: lãi từ bao nhiêu $ trở lên thì luôn là chốt lời hợp lệ, dù lệch TP kế hoạch (0 = tắt)
   PAYOUT_FEE: 3,        // Phí xử lý mỗi lần rút, % (GFT: 3%) -> rút $190 về tay ~$184.30
   DAY_RESET_TZ: "America/New_York", // Múi giờ tính ngày giao dịch
   DAY_RESET_HOUR: 17,   // Giờ sang ngày mới theo New York (17 = 5PM)
@@ -772,7 +773,7 @@ function planTPBefore(r){
   } finally { data.results = R; data.payouts = P; }
 }
 function disciplineStats(list){
-  const s = S(), tol = Math.max(0, +s.DISCIPLINE_TOL || 0);
+  const s = S(), tol = Math.max(0, +s.DISCIPLINE_TOL || 0), tpOk = +s.DISCIPLINE_TP_OK || Infinity;
   const trades = list.filter(r => r.kind !== 'adjust' && r.kind !== 'breach' && accById(r.accountId))
                      .sort((x, y) => x.createdAt - y.createdAt);
   const m = {}; DISC_AXES.forEach(([k]) => m[k] = { ok:0, n:0 });
@@ -784,11 +785,11 @@ function disciplineStats(list){
       const sl = slFor({ phase:r.phase }); m.sl.n++;
       if (Math.abs(g - sl) <= tol) m.sl.ok++;
       else note(r, 'sl', g > sl ? `lỗ ${money(g)}, vượt SL ${money(sl)} (+${money(g - sl)})` : `cắt sớm ${money(g)}, SL ${money(sl)}`);
-    } else if (sg > 0){                                                  // lệnh thắng: chốt có đúng TP kế hoạch không
+    } else if (sg > 0){                                                  // lệnh thắng: đúng TP kế hoạch, hoặc lãi đủ lớn
       const tp = planTPBefore(r);
       if (tp > 0){
         m.tp.n++;
-        if (Math.abs(g - tp) <= tol) m.tp.ok++;
+        if (g >= tpOk || Math.abs(g - tp) <= tol) m.tp.ok++;
         else note(r, 'tp', g < tp ? `chốt ${money(g)}, sớm hơn TP ${money(tp)}` : `chốt ${money(g)}, xa hơn TP ${money(tp)}`);
       }
     }
